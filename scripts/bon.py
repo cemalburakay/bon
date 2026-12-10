@@ -13,7 +13,8 @@ try:
     MODEL_RUNTIME=TOOL_LOCK['models']['runtime']
     DEFAULT_MODEL_TAG=TOOL_LOCK['models']['default']
     WORK=ROOT/TOOL_LOCK['layout']['model_dir']
-    SERVER=ROOT/'tools'/TOOL_LOCK['layout']['runtime_dir']/TOOL_LOCK['runtime']['server_executable']
+    # macOS: the pinned Prism build is installed under tools/prism-macos/ by setup-mac.sh.
+    SERVER=(ROOT/'tools'/'prism-macos'/'llama-server') if sys.platform=='darwin' else ROOT/'tools'/TOOL_LOCK['layout']['runtime_dir']/TOOL_LOCK['runtime']['server_executable']
 except (OSError,KeyError,TypeError,ValueError) as error:
     raise SystemExit(f'[ERROR] Could not load the pinned tool lock: {TOOL_LOCK_FILE} ({error})')
 TAG_CHOICES='|'.join(MODEL_SPECS)
@@ -472,7 +473,8 @@ def start_server(model,tag,context_tokens=None,slots=None):
     owns_lock=acquire_server_start_lock()
     if not owns_lock: return None,None,False
     runtime_dirs=[SERVER.parent]
-    env=os.environ.copy(); env['PATH']=';'.join(str(p) for p in runtime_dirs if p.exists())+';'+env.get('PATH',''); env['CUDA_MODULE_LOADING']='LAZY'
+    env=os.environ.copy(); env['PATH']=os.pathsep.join(str(p) for p in runtime_dirs if p.exists())+os.pathsep+env.get('PATH','')
+    if os.name=='nt': env['CUDA_MODULE_LOADING']='LAZY'
     log=WORK/'server.log'; lf=log.open('w',encoding='utf-8')
     proc=None
     try:

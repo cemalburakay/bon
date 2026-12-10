@@ -1,0 +1,13 @@
+#!/bin/zsh
+# Bon launcher for macOS (Apple Silicon).
+# Usage: ./bon [run <tag> | pull <tag> | --help]. With no arguments, Bonsai 2.5 is started.
+export BON_THREADS="${BON_THREADS:-6}"   # Apple M3 Pro: six performance cores
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONUTF8=1
+export PYTHONUNBUFFERED=1
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Use certifi's CA bundle when it is available; some python.org builds lack system roots.
+CERT_FILE="$("$ROOT/.venv/bin/python" -m certifi 2>/dev/null || true)"
+if [ -n "$CERT_FILE" ]; then export SSL_CERT_FILE="$CERT_FILE"; fi
+if [ $# -eq 0 ]; then set -- run bon2.5:27b-5gb; fi
+exec "$ROOT/.venv/bin/python" -B "$ROOT/scripts/bon.py" "$@"

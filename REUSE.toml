@@ -36,6 +36,8 @@ path = [
   "USER-GUIDE.md",
   "assets/bon-mark.svg",
   "bon.cmd",
+  "bon",
+  "setup-mac.sh",
   "scripts/bon.py",
   "scripts/setup-repo.ps1",
   "setup-repo.cmd",
