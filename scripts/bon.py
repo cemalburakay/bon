@@ -16,6 +16,7 @@ try:
     SERVER=ROOT/'tools'/TOOL_LOCK['layout']['runtime_dir']/TOOL_LOCK['runtime']['server_executable']
 except (OSError,KeyError,TypeError,ValueError) as error:
     raise SystemExit(f'[ERROR] Could not load the pinned tool lock: {TOOL_LOCK_FILE} ({error})')
+TAG_CHOICES='|'.join(MODEL_SPECS)
 # Set cache roots before importing huggingface_hub; honor explicit operator overrides.
 HF_CACHE_ROOT=Path(os.environ.setdefault('HF_HOME',str(ROOT/'tools'/TOOL_LOCK['layout']['download_dir']/'huggingface')))
 os.environ.setdefault('HF_HUB_CACHE',str(HF_CACHE_ROOT/'hub'))
@@ -268,7 +269,7 @@ def verify_model_integrity(tag,path):
 def ensure_model_notices(tag):
     spec=MODEL_SPECS[tag]
     notice_dir=WORK/'.licenses'/spec['repo'].replace('/','--')/spec['revision']
-    for notice in TOOL_LOCK['models']['legal_files']:
+    for notice in spec.get('legal_files', TOOL_LOCK['models']['legal_files']):
         local_notice=notice_dir/notice['file']
         if local_notice.is_file() and sha256_file(local_notice)==notice['sha256']:
             continue
@@ -526,7 +527,7 @@ def repetition_reason(text):
             return f'the same {width}-word pattern was repeated'
     return None
 def parse_cli_args(args):
-    usage='Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb> | pull <bon2:27b-5gb|bon2:27b-7gb>]'
+    usage=f'Usage: bon [run <{TAG_CHOICES}> | pull <{TAG_CHOICES}>]'
     if not args: return 'run',DEFAULT_MODEL_TAG
     command=args[0].casefold()
     if command in ('-h','--help','help') and len(args)==1: return 'help',None
@@ -535,14 +536,14 @@ def parse_cli_args(args):
         if tag not in MODEL_SPECS:
             fail(f'Unknown model tag: {tag}. Available: '+', '.join(MODEL_SPECS))
         return command,tag
-    if command=='run': fail('Usage: bon run <bon2:27b-5gb|bon2:27b-7gb>')
-    if command=='pull': fail('Usage: bon pull <bon2:27b-5gb|bon2:27b-7gb>')
+    if command=='run': fail(f'Usage: bon run <{TAG_CHOICES}>')
+    if command=='pull': fail(f'Usage: bon pull <{TAG_CHOICES}>')
     fail(usage)
 def main():
     if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8',errors='replace')
     action,current_tag=parse_cli_args(sys.argv[1:])
     if action=='help':
-        print('Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb> | pull <bon2:27b-5gb|bon2:27b-7gb>]')
+        print(f'Usage: bon [run <{TAG_CHOICES}> | pull <{TAG_CHOICES}>]')
         print('Without arguments, start the Bon assistant with the default model.')
         return
     if action=='pull':
@@ -554,7 +555,7 @@ def main():
         active_context=context_for(current_tag)
         model=get_model(current_tag); proc,lf,server_owned=start_server(model,current_tag,active_context,active_slots)
         shared_note='Started a new shared server.' if server_owned else 'Connected to the existing shared server.'
-        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai 2. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). Exit: /exit\n")
+        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). Exit: /exit\n")
         history=[]; history_enabled=False
         while True:
             try:
@@ -571,7 +572,7 @@ def main():
             if command=='/pull' or command.startswith('/pull '):
                 requested=command.split(None,1)[1].strip() if ' ' in command else ''
                 if not requested:
-                    print('[REPL] Usage: /pull bon2:27b-5gb | /pull bon2:27b-7gb'); continue
+                    print('[REPL] Usage: ' + ' | '.join('/pull '+t for t in MODEL_SPECS)); continue
                 if requested not in MODEL_SPECS:
                     print('[REPL] Invalid model. Available: ' + ', '.join(MODEL_SPECS)); continue
                 try: pull_model(requested)

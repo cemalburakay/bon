@@ -23,7 +23,7 @@ class BonTests(unittest.TestCase):
 
     def test_brand_default_and_model_tags(self):
         self.assertEqual(self.app["DEFAULT_MODEL_TAG"], "bon2:27b-5gb")
-        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2:27b-5gb", "bon2:27b-7gb"})
+        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2:27b-5gb", "bon2:27b-7gb", "bon2.5:27b-5gb", "bon2.5:27b-7gb"})
         self.assertTrue((ROOT / ".instructions" / "bon-general-assistant.md").is_file())
         self.assertIn("Bon uygulamasında", self.app["load_instructions"]())
 
@@ -68,7 +68,7 @@ class BonTests(unittest.TestCase):
             text=True,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        self.assertIn("Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb> | pull <bon2:27b-5gb|bon2:27b-7gb>]", result.stdout)
+        self.assertIn("Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb> | pull <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb>]", result.stdout)
 
     def test_run_command_selects_requested_model(self):
         parse = self.app["parse_cli_args"]

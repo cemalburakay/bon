@@ -131,11 +131,37 @@
         "size": 7206168928,
         "sha256": "3907dc1658db1f78a9826bf8d5bcb8dc65db0d466388937af57f2294fae62ec1",
         "label": "PQ2_0 2.13 bpw (~6.71 GiB)"
+      },
+      "bon2.5:27b-5gb": {
+        "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+        "revision": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
+        "file": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+        "size": 5993834848,
+        "sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+        "label": "PTQ1_0 1.76 bpw (~5.58 GiB, Bonsai 2.5)",
+        "legal_files": [
+          { "file": "LICENSE", "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b" },
+          { "file": "NOTICE.txt", "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196" }
+        ]
+      },
+      "bon2.5:27b-7gb": {
+        "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+        "revision": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
+        "file": "Ternary-Bonsai-2.5-27B-PQ2_0.gguf",
+        "size": 7253354848,
+        "sha256": "103a11c94324029d8bae3f8152f30bba414730064cfb77438f8589db72e1aa85",
+        "label": "PQ2_0 (Bonsai 2.5, ~6.75 GiB)",
+        "legal_files": [
+          { "file": "LICENSE", "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b" },
+          { "file": "NOTICE.txt", "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196" }
+        ]
       }
     },
     "runtime": {
       "bon2:27b-5gb": { "kv": "f16", "ubatch": 256, "context": 262144 },
-      "bon2:27b-7gb": { "kv": "q4_0", "ubatch": 512, "context": 262144 }
+      "bon2:27b-7gb": { "kv": "q4_0", "ubatch": 512, "context": 262144 },
+      "bon2.5:27b-5gb": { "kv": "f16", "ubatch": 256, "context": 262144 },
+      "bon2.5:27b-7gb": { "kv": "q4_0", "ubatch": 512, "context": 262144 }
     }
   }
 }
