@@ -108,8 +108,15 @@ class DuckDuckGoParser(HTMLParser):
 def duckduckgo_search(query, limit=5):
     url=f'https://lite.duckduckgo.com/lite/?q={quote_plus(query)}&kl=tr-tr'
     req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; bon-local-assistant/1.0)'})
-    with urllib.request.urlopen(req,timeout=20) as response: page=response.read().decode('utf-8','replace')
+    with urllib.request.urlopen(req,timeout=20) as response:
+        status=response.status; page=response.read().decode('utf-8','replace')
+    # DuckDuckGo can answer with a bot-verification page (HTTP 202, no results).
+    # Report it as an error instead of silently returning an empty result list.
+    if status!=200:
+        raise ValueError(f'DuckDuckGo returned HTTP {status}; web search is currently unavailable')
     parser=DuckDuckGoParser(); parser.feed(page); parser.close()
+    if not parser.results and re.search(r'bots use DuckDuckGo|anomaly',page,re.I):
+        raise ValueError('DuckDuckGo requested bot verification; web search is currently unavailable')
     return parser.results[:limit]
 def explicit_search_query(text):
     match=re.match(r'^\s*/(?:search|web)\s+(.+)$',text,re.I)
@@ -682,7 +689,7 @@ def main():
             forced_search_query=explicit_search_query(text)
             current_messages=([*history] if history_enabled else [])+[{'role':'user','content':text}]
             turn_history=[{'role':'user','content':text}]
-            search_results=[]; reply=''; repetition=None; stopped_for_repetition=False
+            search_results=[]; search_error=None; reply=''; repetition=None; stopped_for_repetition=False
             try:
                 if forced_search_query is not None:
                     call_id=f'call_{uuid.uuid4().hex}'
@@ -737,6 +744,8 @@ def main():
                     print('\n[REPL] The model returned no text.\n')
                 if stopped_for_repetition and repetition:
                     print(f'[REPL] Repeated output detected ({repetition}); the response was stopped safely.')
+                if search_error:
+                    print(f'[REPL] Web search failed: {search_error}')
                 if search_results:
                     print('Sources:')
                     for i,item in enumerate(search_results,1): print(f"[{i}] {item['title']} — {item['url']}")

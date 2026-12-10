@@ -199,6 +199,29 @@ class BonTests(unittest.TestCase):
                     ensure("sample")
                 self.assertTrue(downloader.call_args.kwargs["force_download"])
 
+    def test_search_reports_bot_challenge_instead_of_empty_results(self):
+        # Synthetic response: no network access, and no real DuckDuckGo page is stored.
+        challenge_page = b"<html><body>Unfortunately, bots use DuckDuckGo too. anomaly-modal</body></html>"
+
+        class FakeResponse:
+            status = 202
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return challenge_page
+
+        with patch("urllib.request.urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                self.app["duckduckgo_search"]("python 3.12")
+            results, error = self.app["execute_web_search"]("python 3.12")
+        self.assertEqual(results, [])
+        self.assertIn("currently unavailable", error)
+
 
 if __name__ == "__main__":
     unittest.main()
