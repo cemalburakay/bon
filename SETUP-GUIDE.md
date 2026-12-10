@@ -91,6 +91,12 @@ WiX's original `LICENSE.TXT` remains under `tools/wix/`. Microsoft's original pa
 | `.models/` | Downloaded model files and local runtime state | Ignored |
 | `tools/.downloads/` | Verified download cache | Ignored |
 
+## macOS (experimental)
+
+Apple Silicon Macs can run Bon with `setup-mac.sh` instead of `setup-repo.cmd`. It downloads the pinned Prism llama.cpp macOS arm64 build (SHA-256 checked), creates `.venv` with `huggingface_hub` 1.32.0, and pulls the default `bon2.5:27b-5gb` model. Start Bon with `./bon`; with no arguments it runs Bonsai 2.5.
+
+Limits: this path has been smoke-tested on an 18 GB M3 Pro only; the Windows CUDA path is unchanged; web search depends on DuckDuckGo and may be blocked by bot verification.
+
 ## Troubleshooting
 
 - If `bon` is not found after setup, open a new terminal or run `bon.cmd` from the repository directory.
