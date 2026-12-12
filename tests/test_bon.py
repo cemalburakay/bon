@@ -316,7 +316,7 @@ class PortabilityTests(unittest.TestCase):
         self.assertEqual(models["default"], "bon2.5:27b-5gb-mtp")
         self.assertEqual(models["default_macos"], "bon2.5:27b-5gb")
         profile = models["runtime"][models["default"]]
-        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q8_0", 256, 16384, 1))
+        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q4_0", 256, 16384, 1))
         self.assertEqual(profile["spec"][:2], ["--spec-type", "draft-mtp"])
         for tag in ("bon2:27b-5gb", "bon2.5:27b-5gb"):
             self.assertEqual(models["runtime"][tag]["kv"], "q8_0")  # f16 KV overflows 8 GiB VRAM
@@ -325,7 +325,7 @@ class PortabilityTests(unittest.TestCase):
         app = runpy.run_path(str(SOURCE))
         cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"], slots=1)]
         self.assertIn("draft-mtp", cmd)
-        self.assertEqual(cmd[cmd.index("-ctk") + 1], "q8_0")
+        self.assertEqual(cmd[cmd.index("-ctk") + 1], "q4_0")
         self.assertEqual(cmd[cmd.index("-c") + 1], "16384")
         self.assertEqual(app["default_slots_for"](app["DEFAULT_MODEL_TAG"]), 1)
 

@@ -369,7 +369,7 @@
         "context": 262144
       },
       "bon2.5:27b-5gb-mtp": {
-        "kv": "q8_0",
+        "kv": "q4_0",
         "ubatch": 256,
         "context": 262144,
         "fast_context": 16384,
