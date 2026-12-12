@@ -450,8 +450,8 @@ try {
 
     $ConfiguredDefault = (& $VenvPythonExe -c "import runpy,sys; print(runpy.run_path(sys.argv[1])['DEFAULT_MODEL_TAG'])" $BonSourceFile 2>&1 | Out-String).Trim()
     $DefaultModelTag = $ToolLock.models.default
-    if ($LASTEXITCODE -ne 0 -or $ConfiguredDefault -ne $DefaultModelTag -or $DefaultModelTag -ne 'bon2:27b-5gb') {
-        throw "The application default model must remain bon2:27b-5gb; found '$ConfiguredDefault'."
+    if ($LASTEXITCODE -ne 0 -or $ConfiguredDefault -ne $DefaultModelTag -or $DefaultModelTag -ne 'bon2.5:27b-5gb') {
+        throw "The application default model must remain bon2.5:27b-5gb; found '$ConfiguredDefault'."
     }
     & $VenvPythonExe $BonSourceFile pull $DefaultModelTag
     if ($LASTEXITCODE -ne 0) {
@@ -471,7 +471,7 @@ try {
 
     Write-Host ''
     Write-Host 'Setup completed.'
-    Write-Host 'Default model: bon2:27b-5gb (installed).'
+    Write-Host 'Default model: bon2.5:27b-5gb (installed).'
     Write-Host 'Optional model bon2:27b-7gb is not pulled automatically; use: bon pull bon2:27b-7gb'
     Write-Host 'Start chatting with: bon'
     if (-not $SkipPathRegistration) {

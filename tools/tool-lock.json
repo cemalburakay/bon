@@ -108,7 +108,7 @@
     ]
   },
   "models": {
-    "default": "bon2:27b-5gb",
+    "default": "bon2.5:27b-5gb",
     "license": "Apache-2.0",
     "base_model": "Qwen/Qwen3.8-27B",
     "legal_files": [
