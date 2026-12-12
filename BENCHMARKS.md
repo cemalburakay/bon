@@ -11,9 +11,11 @@ Every combination below was measured on one machine (RTX 4060 Laptop GPU 8 GiB, 
 5. **No effect (within noise):** thread count (8, 12, 24), polling, `-kvo`, batch size 1024, KV `q8_0/q4_0`, 1 vs 2 slots without MTP.
 6. **Draft length 2 is best**: 3 drafts accept only 31% of tokens (41 tok/s while spilling), 2 accept 39%, 1 accepts 57% but gains less speed.
 
+7. **q4_0 KV costs nothing measurable on the MTP profile and saves 256 MiB.** Two interleaved A/B pairs (`ab_q8_*`, `ab_q4_*`): decode 47.9 vs 48.0 and 47.6 vs 47.6 tok/s, TTFT 3.42 vs 3.42 s and 3.55 vs 3.46 s, VRAM 7,183 vs 7,439 MiB. Quality check with `llama-perplexity` (12 chunks of 2,048 tokens of the repository's own text, same model): f16 9.5043, q8_0 9.5059 (+0.02%), q4_0 9.5256 (+0.22%). With q4_0 the context could grow to 32k (7,551 MiB) at about 6% lower prefill, but the default stays at 16k for headroom.
+
 ## Result: new default
 
-`bon2.5:27b-5gb-mtp` with q8_0 KV, 16,384-token context, one slot, ubatch 256, CUDA 13.3, `draft-mtp` with 2 drafts (7,439 MiB VRAM): about **51 tok/s decode, 730-750 tok/s prefill, 3.5 s TTFT for a 2.4k-token prompt, 0.3 s TTFT for a short prompt**. The previous default measured 24 tok/s decode and 56.7 s TTFT for the same prompt. macOS keeps the plain `bon2.5:27b-5gb` model, which is the configuration verified there. The MTP model is also available with `bon pull bon2.5:27b-5gb-mtp`.
+`bon2.5:27b-5gb-mtp` with q4_0 KV, 16,384-token context, one slot, ubatch 256, CUDA 13.3, `draft-mtp` with 2 drafts (7,183 MiB VRAM): about **51 tok/s decode, 730-750 tok/s prefill, 3.5 s TTFT for a 2.4k-token prompt, 0.3 s TTFT for a short prompt**. The previous default measured 24 tok/s decode and 56.7 s TTFT for the same prompt. macOS keeps the plain `bon2.5:27b-5gb` model, which is the configuration verified there. The MTP model is also available with `bon pull bon2.5:27b-5gb-mtp`.
 
 ## Raw matrix
 
@@ -60,3 +62,10 @@ Every combination below was measured on one machine (RTX 4060 Laptop GPU 8 GiB, 
 | `mtp3p01_np1_q8_c16k` | 13 | MTP | 1 | q8_0 | 16384 | 256 | — | — | — | — | crashed or ran out of VRAM |
 | `mtp2_np1_q8_c16k_12` | 12 | MTP | 1 | q8_0 | 16384 | 256 | 7439 | 46.5 | 3.812 | 660.3 / 679.9 | |
 | `mtp2_np1_q8_c16k_repeat` | 13 | MTP | 1 | q8_0 | 16384 | 256 | 7439 | 46.8 | 3.828 | 659.5 / 673.5 | |
+| `ab_q8_c16k_a` | 13 | MTP | 1 | q8_0 | 16384 | 256 | 7439 | 48.0 | 3.417 | 739.3 / 753.6 | |
+| `ab_q4_c16k_a` | 13 | MTP | 1 | q4_0 | 16384 | 256 | 7183 | 47.9 | 3.416 | 736.5 / 752.9 | |
+| `ab_q8_c16k_b` | 13 | MTP | 1 | q8_0 | 16384 | 256 | 7439 | 47.6 | 3.462 | 729.8 / 734.8 | |
+| `ab_q4_c16k_b` | 13 | MTP | 1 | q4_0 | 16384 | 256 | 7183 | 47.6 | 3.55 | 707.6 / 714.5 | |
+| `q4_c20k` | 13 | MTP | 1 | q4_0 | 20480 | 256 | 7275 | 47.9 | 3.663 | 687.0 / 703.7 | |
+| `q4_c24k` | 13 | MTP | 1 | q4_0 | 24576 | 256 | 7367 | 47.6 | 3.668 | 687.2 / 698.6 | |
+| `q4_c32k` | 13 | MTP | 1 | q4_0 | 32768 | 256 | 7551 | 47.7 | 3.699 | 678.7 / 694.0 | |

@@ -56,7 +56,7 @@ The public repository contains source, scripts, and documentation, not downloade
 ## What Bon does at runtime
 
 - Runs the model server on `127.0.0.1`; normal inference is local after model and runtime downloads.
-- Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a tuned 16,384-token single-slot profile for 8 GiB GPUs (the plain models use 34,816 tokens over two slots), q8_0 KV cache, and history off. Measurements and the full tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
+- Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a tuned 16,384-token single-slot profile for 8 GiB GPUs (the plain models use 34,816 tokens over two slots), q4_0 KV cache (q8_0 on the plain models), and history off. Measurements and the full tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional `bon2:27b-7gb` installation and model switching.
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
@@ -68,7 +68,7 @@ Bon does not intentionally collect telemetry. Hugging Face receives download req
 
 | Bon tag | Upstream file | Approx. size | Notes |
 | --- | --- | ---: | --- |
-| `bon2.5:27b-5gb-mtp` (default on Windows) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q8_0 KV, 16k context, 1 slot |
+| `bon2.5:27b-5gb-mtp` (default on Windows) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q4_0 KV, 16k context, 1 slot |
 | `bon2.5:27b-5gb` (default on macOS) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; q8_0 KV profile |
 | `bon2:27b-7gb` (optional) | `Ternary-Bonsai-2-27B-PQ2_0.gguf` | 7.21 GB | PQ2_0, 2.13 bpw; q4_0 KV profile; greater VRAM pressure |
 
