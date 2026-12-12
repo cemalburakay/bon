@@ -339,6 +339,63 @@ class PortabilityTests(unittest.TestCase):
         start = text.index("def start_server(")
         self.assertLess(text.index("warm_up_server()", start), text.index("write_server_state(proc", start))
 
+    def test_warm_up_sends_a_tiny_request_before_the_system_prompt(self):
+        app = runpy.run_path(str(SOURCE))
+        sent = []
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b"{}"
+
+        def urlopen(request, timeout=None):
+            sent.append(__import__("json").loads(request.data.decode("utf-8")))
+            return Response()
+
+        with patch.object(app["urllib"].request, "urlopen", urlopen):
+            self.assertTrue(app["warm_up_server"]())
+        self.assertEqual(len(sent), 2)
+        self.assertEqual([m["role"] for m in sent[0]["messages"]], ["user"])
+        self.assertEqual(sent[0]["max_tokens"], 1)
+        self.assertEqual(sent[1]["messages"][0]["role"], "system")
+        self.assertIn("tools", sent[1])
+        with patch.object(app["urllib"].request, "urlopen", Mock(side_effect=OSError("down"))):
+            self.assertFalse(app["warm_up_server"]())
+
+    def test_health_check_is_instant_when_nothing_listens(self):
+        app = runpy.run_path(str(SOURCE))
+        opened = Mock(side_effect=AssertionError("must not connect"))
+        with patch.dict(app["healthy"].__globals__, {"port_is_available": lambda port: True}), patch.object(app["urllib"].request, "urlopen", opened):
+            self.assertFalse(app["healthy"]())
+
+    def test_fallback_ladder_steps_down_to_cpu(self):
+        app = runpy.run_path(str(SOURCE))
+        g = app["server_command"].__globals__
+        tag = app["DEFAULT_MODEL_TAG"]
+        seen = []
+        for level in range(len(app["FALLBACK_STEPS"])):
+            g["SERVER_FALLBACK_LEVEL"] = level
+            cmd = [str(p) for p in app["server_command"]("m.gguf", tag)]
+            seen.append((cmd[cmd.index("-ngl") + 1], "-kvo" in cmd, "draft-mtp" in cmd))
+            self.assertEqual(cmd[cmd.index("-c") + 1], "40960")  # the context is never reduced
+        self.assertEqual(seen, [("99", True, True), ("99", True, False), ("99", False, False), ("32", False, False), ("0", False, False)])
+        app["reset_server_fallback"]()
+        self.assertEqual(g["SERVER_FALLBACK_LEVEL"], 0)
+
+    def test_recover_server_restarts_one_step_lower(self):
+        app = runpy.run_path(str(SOURCE))
+        g = app["recover_server"].__globals__
+        started = Mock(return_value=("proc", "log", True))
+        with patch.dict(g, {"start_server": started, "stop_server": Mock(), "stop_orphaned_server": Mock()}):
+            self.assertEqual(app["recover_server"](None, None, "m.gguf", app["DEFAULT_MODEL_TAG"]), ("proc", "log", True))
+            self.assertEqual(g["SERVER_FALLBACK_LEVEL"], 1)
+            started.side_effect = [RuntimeError("llama-server failed to start"), ("proc", "log", True)]
+            app["recover_server"](None, None, "m.gguf", app["DEFAULT_MODEL_TAG"])
+            self.assertEqual(g["SERVER_FALLBACK_LEVEL"], 3)
+            g["SERVER_FALLBACK_LEVEL"] = len(app["FALLBACK_STEPS"]) - 1
+            with self.assertRaises(RuntimeError):
+                app["recover_server"](None, None, "m.gguf", app["DEFAULT_MODEL_TAG"])
+
     def test_full_offload_and_flash_attention_flags(self):
         app = runpy.run_path(str(SOURCE))
         cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
