@@ -11,7 +11,7 @@ try:
     TOOL_LOCK=json.loads(TOOL_LOCK_FILE.read_text(encoding='utf-8'))
     MODEL_SPECS=TOOL_LOCK['models']['tags']
     MODEL_RUNTIME=TOOL_LOCK['models']['runtime']
-    DEFAULT_MODEL_TAG=TOOL_LOCK['models'].get('default_macos',TOOL_LOCK['models']['default']) if sys.platform=='darwin' else TOOL_LOCK['models']['default']
+    DEFAULT_MODEL_TAG=TOOL_LOCK['models']['default']
     WORK=ROOT/TOOL_LOCK['layout']['model_dir']
     # The pinned llama-server location comes from the lock file, per platform.
     if sys.platform=='darwin':
@@ -26,9 +26,8 @@ HF_CACHE_ROOT=Path(os.environ.setdefault('HF_HOME',str(ROOT/'tools'/TOOL_LOCK['l
 os.environ.setdefault('HF_HUB_CACHE',str(HF_CACHE_ROOT/'hub'))
 os.environ.setdefault('HF_XET_CACHE',str(HF_CACHE_ROOT/'xet'))
 DEFAULT_PORT=8080; PORT=DEFAULT_PORT
-# The 5 GB model keeps f16 KV (no quality-affecting KV quantization). PQ2_0 leaves
-# very little headroom on this 8 GiB GPU, so the 7 GB model uses the measured q4_0 KV
-# path; the Prism runtime requires Flash Attention for that path.
+# Per-model runtime profiles (KV type, context, slots, speculative decoding) live in tools/tool-lock.json.
+# They were chosen from measured RTX 4060 8 GiB runs; see BENCHMARKS.md.
 INSTRUCTIONS_FILE=ROOT/TOOL_LOCK['layout']['instructions_dir']/'bon-general-assistant.md'
 MODEL_INTEGRITY_DIR=WORK/'.integrity'
 DETERMINISTIC_SEED=42
@@ -36,12 +35,12 @@ SETUP_HINT='setup-repo-mac.sh' if sys.platform=='darwin' else 'setup-repo-win.cm
 def fail(m): raise SystemExit(f'\n[ERROR] {m}\n')
 # Performance mode: keep the model and KV cache on the GPU. A 262K context is
 # supported, but allocating it for every short REPL turn makes TTFT needlessly
-# high on an 8 GiB card. The measured 34,816-token profile is the responsive
+# high on an 8 GiB card. The measured 40,960-token profile is the responsive
 # default; /context max enables the full native context when it is needed.
 REQUESTED_INPUT_LIMIT_TOKENS=1_000_000
-MAX_OUTPUT_TOKENS=4_096
+MAX_OUTPUT_TOKENS=8_192
 MODEL_NATIVE_CONTEXT_TOKENS=262_144
-FAST_CONTEXT_TOKENS=34_816
+FAST_CONTEXT_TOKENS=40_960
 CONTEXT_HEADROOM_TOKENS=0
 # Context size is capped at the model-native limit. BON_SERVER_CONTEXT_TOKENS
 # remains a safe global override for experiments.
@@ -64,7 +63,7 @@ REPEAT_PENALTY=float(os.environ.get('BON_REPEAT_PENALTY','1.10'))
 PRESENCE_PENALTY=float(os.environ.get('BON_PRESENCE_PENALTY','0.0'))
 FREQUENCY_PENALTY=float(os.environ.get('BON_FREQUENCY_PENALTY','0.05'))
 REQUEST_MAX_OUTPUT_TOKENS=int(os.environ.get('BON_MAX_OUTPUT_TOKENS',str(MAX_OUTPUT_TOKENS)))
-PARALLEL_SLOTS=int(os.environ.get('BON_PARALLEL_SLOTS','2'))
+PARALLEL_SLOTS=int(os.environ.get('BON_PARALLEL_SLOTS','1'))
 if SERVER_CONTEXT_TOKENS<1 or REQUEST_MAX_OUTPUT_TOKENS<1 or REQUEST_MAX_OUTPUT_TOKENS>MAX_OUTPUT_TOKENS or BATCH_SIZE<1 or UBATCH_SIZE<1 or THREADS<1 or REPEAT_LAST_N<0 or REPEAT_PENALTY<1.0 or PRESENCE_PENALTY<0.0 or FREQUENCY_PENALTY<0.0 or PARALLEL_SLOTS<1:
     fail('BON_SERVER_CONTEXT_TOKENS, BON_MAX_OUTPUT_TOKENS, batch, thread, or slot setting is invalid.')
 def context_for(tag, context_tokens=None):
@@ -281,7 +280,7 @@ def verify_model_integrity(tag,path):
 def ensure_model_notices(tag):
     spec=MODEL_SPECS[tag]
     notice_dir=WORK/'.licenses'/spec['repo'].replace('/','--')/spec['revision']
-    for notice in spec.get('legal_files', TOOL_LOCK['models']['legal_files']):
+    for notice in spec['legal_files']:
         local_notice=notice_dir/notice['file']
         if local_notice.is_file() and sha256_file(local_notice)==notice['sha256']:
             continue
@@ -452,7 +451,7 @@ def server_command(model,tag,context_tokens=None,slots=None):
         # Polling reduces scheduler wake-up latency without changing model output.
         '--poll','100','--poll-batch','1',
         # Speculative decoding (MTP draft head) when the model profile defines it.
-        *runtime.get('spec',[])]
+        *runtime.get('spec_darwin' if sys.platform=='darwin' else 'spec',runtime.get('spec',[]))]
 def acquire_server_start_lock(timeout=240):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
@@ -469,6 +468,14 @@ def acquire_server_start_lock(timeout=240):
 def release_server_start_lock():
     try: SERVER_START_LOCK.unlink()
     except FileNotFoundError: pass
+def warm_up_server():
+    # The first real request makes llama-server grow its CUDA compute pool. On an 8 GiB card with a large
+    # context a cold first prompt can crash the server, while a tiny first request avoids it (see BENCHMARKS.md).
+    payload=json.dumps({'messages':[{'role':'user','content':'Merhaba'}],'max_tokens':8,'temperature':0,'cache_prompt':False}).encode('utf-8')
+    request=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/chat/completions',data=payload,headers={'Content-Type':'application/json'})
+    try:
+        with urllib.request.urlopen(request,timeout=120) as response: response.read()
+    except (OSError,urllib.error.URLError): pass
 def start_server(model,tag,context_tokens=None,slots=None):
     global PORT
     # Multiple REPL processes share one server/model.  Only the first process
@@ -498,6 +505,7 @@ def start_server(model,tag,context_tokens=None,slots=None):
             proc=subprocess.Popen(server_command(model,tag,context_tokens,slots),cwd=SERVER.parent,env=env,stdout=lf,stderr=subprocess.STDOUT,text=True,creationflags=creation_flags)
             for _ in range(90):
                 if healthy():
+                    warm_up_server()
                     write_server_state(proc,model,tag,context_tokens or context_for(tag),slots or default_slots_for(tag))
                     return proc,lf,True
                 if proc.poll() is not None:

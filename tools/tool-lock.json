@@ -265,32 +265,24 @@
     "default": "bon2.5:27b-5gb-mtp",
     "license": "Apache-2.0",
     "base_model": "Qwen/Qwen3.8-27B",
-    "legal_files": [
-      {
-        "file": "LICENSE",
-        "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b"
-      },
-      {
-        "file": "NOTICE.txt",
-        "sha256": "de0e0c48fb6f691a31e74f338e3ccf93f9ecdfe2866ab769c4bf8b79a7636a30"
-      }
-    ],
     "tags": {
-      "bon2:27b-5gb": {
-        "repo": "prism-ml/Ternary-Bonsai-2-27B-gguf",
-        "revision": "6ed5e12bf84b7a63069882c91dd9e9218647d17b",
-        "file": "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-        "size": 5946648928,
-        "sha256": "53107f530aa52eb00912263ab1ee29bd199261c87cd7b4ad4ca1318c1fe33ee3",
-        "label": "PTQ1_0 1.75 bpw (~5.54 GiB)"
-      },
-      "bon2:27b-7gb": {
-        "repo": "prism-ml/Ternary-Bonsai-2-27B-gguf",
-        "revision": "6ed5e12bf84b7a63069882c91dd9e9218647d17b",
-        "file": "Ternary-Bonsai-2-27B-PQ2_0.gguf",
-        "size": 7206168928,
-        "sha256": "3907dc1658db1f78a9826bf8d5bcb8dc65db0d466388937af57f2294fae62ec1",
-        "label": "PQ2_0 2.13 bpw (~6.71 GiB)"
+      "bon2.5:27b-5gb-mtp": {
+        "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+        "revision": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
+        "file": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+        "size": 6232818944,
+        "sha256": "e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb9973865fc04ca431",
+        "label": "PTQ1_0 + MTP draft head (Bonsai 2.5, ~5.80 GiB, speculative decoding)",
+        "legal_files": [
+          {
+            "file": "LICENSE",
+            "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b"
+          },
+          {
+            "file": "NOTICE.txt",
+            "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
+          }
+        ]
       },
       "bon2.5:27b-5gb": {
         "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
@@ -327,52 +319,14 @@
             "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
           }
         ]
-      },
-      "bon2.5:27b-5gb-mtp": {
-        "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
-        "revision": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
-        "file": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
-        "size": 6232818944,
-        "sha256": "e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb9973865fc04ca431",
-        "label": "PTQ1_0 + MTP draft head (Bonsai 2.5, ~5.80 GiB, speculative decoding)",
-        "legal_files": [
-          {
-            "file": "LICENSE",
-            "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b"
-          },
-          {
-            "file": "NOTICE.txt",
-            "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
-          }
-        ]
       }
     },
     "runtime": {
-      "bon2:27b-5gb": {
-        "kv": "q8_0",
-        "ubatch": 256,
-        "context": 262144
-      },
-      "bon2:27b-7gb": {
-        "kv": "q4_0",
-        "ubatch": 512,
-        "context": 262144
-      },
-      "bon2.5:27b-5gb": {
-        "kv": "q8_0",
-        "ubatch": 256,
-        "context": 262144
-      },
-      "bon2.5:27b-7gb": {
-        "kv": "q4_0",
-        "ubatch": 512,
-        "context": 262144
-      },
       "bon2.5:27b-5gb-mtp": {
         "kv": "q4_0",
         "ubatch": 256,
         "context": 262144,
-        "fast_context": 16384,
+        "fast_context": 40960,
         "max_slots": 1,
         "spec": [
           "--spec-type",
@@ -383,10 +337,33 @@
           "2",
           "--spec-draft-p-min",
           "0"
+        ],
+        "spec_darwin": [
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-min",
+          "0",
+          "--spec-draft-n-max",
+          "1",
+          "--spec-draft-p-min",
+          "0.6"
         ]
+      },
+      "bon2.5:27b-5gb": {
+        "kv": "q4_0",
+        "ubatch": 256,
+        "context": 262144,
+        "fast_context": 40960,
+        "max_slots": 2
+      },
+      "bon2.5:27b-7gb": {
+        "kv": "q4_0",
+        "ubatch": 512,
+        "context": 262144,
+        "fast_context": 16384,
+        "max_slots": 1
       }
-    },
-    "default_macos": "bon2.5:27b-5gb"
+    }
   },
   "macos": {
     "min_free_gib": 9,
