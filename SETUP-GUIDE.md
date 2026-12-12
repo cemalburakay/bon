@@ -2,11 +2,11 @@
 
 ## Supported setup
 
-The installer targets 64-bit Windows 11. It downloads an embedded CPython 3.15.3 runtime, builds a copied repo-local `.venv`, installs pinned Python packages, downloads the pinned Prism llama.cpp CUDA 13.3 runtime, and installs the default `bon2.5:27b-5gb` model under `.models/`. It extracts pinned Microsoft Visual C++ DLLs with a portable WiX tool and places them beside the inference executables. It does not run Microsoft's global installer, require system Python, or require administrator access. Windows' built-in PowerShell/.NET and cabinet expansion tools, a compatible NVIDIA driver, and network access remain prerequisites; setup does not install the GPU driver.
+The installer targets 64-bit Windows 11. It downloads an embedded CPython 3.15.3 runtime, builds a copied repo-local `.venv`, installs pinned Python packages, downloads the pinned Prism llama.cpp CUDA 13.3 runtime, and installs the default `bon2.5:27b-5gb-mtp` model under `.models/`. It extracts pinned Microsoft Visual C++ DLLs with a portable WiX tool and places them beside the inference executables. It does not run Microsoft's global installer, require system Python, or require administrator access. Windows' built-in PowerShell/.NET and cabinet expansion tools, a compatible NVIDIA driver, and network access remain prerequisites; setup does not install the GPU driver.
 
 Python 3.15.3 is the newest release with a Windows embedded distribution this portable setup uses; macOS uses the matching python-build-standalone build. The CUDA 13.3 runtime needs an NVIDIA driver of version 580 or newer; setup warns when the installed driver is older.
 
-Plan for at least 9 GiB free on the repository drive for the minimum setup. The default GGUF is 5,993,834,848 bytes (about 5.58 GiB / 5.99 GB). Other model tags are optional downloads (the 7gb variants are about 7.2 GB). Keep extra headroom for Python, CUDA runtime files, downloads, and temporary files. An NVIDIA GPU with 8 GiB VRAM is the tested target; do not assume every GPU can hold every context profile.
+Plan for at least 9 GiB free on the repository drive for the minimum setup. The default GGUF is 6,232,818,944 bytes (about 5.80 GiB / 6.23 GB). Other model tags are optional downloads (the 7gb variants are about 7.2 GB). Keep extra headroom for Python, CUDA runtime files, downloads, and temporary files. An NVIDIA GPU with 8 GiB VRAM is the tested target; do not assume every GPU can hold every context profile.
 
 ## Install
 

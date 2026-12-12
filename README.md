@@ -27,9 +27,9 @@ Requirements: 64-bit Windows 11 (`setup-repo-win.cmd`) or macOS 12+ on Apple Sil
 1. Review the [setup terms and component notices](SETUP-GUIDE.md#unattended-installation-and-terms). Run `setup-repo-win.cmd` only if you accept the applicable upstream terms.
 2. Setup is fully unattended: it prints the terms notice, downloads and verifies the pinned components, and never requests an acceptance response.
 3. Open a new terminal if setup added the repository directory to your user PATH.
-4. Run `bon` (or `bon.cmd` from this directory). To choose a model explicitly, use `bon run bon2.5:27b-5gb` or `bon run bon2.5:27b-7gb`.
+4. Run `bon` (or `bon.cmd` from this directory). To choose a model explicitly, use `bon run bon2.5:27b-5gb-mtp` or `bon run bon2.5:27b-7gb`.
 
-The default `bon2.5:27b-5gb` GGUF is about 5.99 GB and is downloaded from Hugging Face during setup. Every other tag (`bon2.5:27b-7gb`, `bon2:27b-5gb`, `bon2:27b-7gb`) is not downloaded automatically; `bon pull <tag>` or `bon run <tag>` downloads it on first use. Details are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
+The default `bon2.5:27b-5gb-mtp` GGUF (Bonsai 2.5 with a multi-token-prediction draft head) is about 6.23 GB on Windows; macOS defaults to the plain `bon2.5:27b-5gb` (5.99 GB) and is downloaded from Hugging Face during setup. Every other tag (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`, `bon2:27b-5gb`, `bon2:27b-7gb`) is not downloaded automatically; `bon pull <tag>` or `bon run <tag>` downloads it on first use. Details are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 
 To get the tracked source:
 
@@ -56,7 +56,7 @@ The public repository contains source, scripts, and documentation, not downloade
 ## What Bon does at runtime
 
 - Runs the model server on `127.0.0.1`; normal inference is local after model and runtime downloads.
-- Defaults to `bon2.5:27b-5gb`, deterministic sampling settings, a fast 34,816-token total context profile, two concurrent server slots, and history off.
+- Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a tuned 16,384-token single-slot profile for 8 GiB GPUs (the plain models use 34,816 tokens over two slots), q8_0 KV cache, and history off. Measurements and the full tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional `bon2:27b-7gb` installation and model switching.
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
@@ -68,7 +68,8 @@ Bon does not intentionally collect telemetry. Hugging Face receives download req
 
 | Bon tag | Upstream file | Approx. size | Notes |
 | --- | --- | ---: | --- |
-| `bon2.5:27b-5gb` (default) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; f16 KV profile |
+| `bon2.5:27b-5gb-mtp` (default on Windows) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q8_0 KV, 16k context, 1 slot |
+| `bon2.5:27b-5gb` (default on macOS) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; q8_0 KV profile |
 | `bon2:27b-7gb` (optional) | `Ternary-Bonsai-2-27B-PQ2_0.gguf` | 7.21 GB | PQ2_0, 2.13 bpw; q4_0 KV profile; greater VRAM pressure |
 
 These files are from the pinned [Prism ML model repository](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/tree/6ed5e12bf84b7a63069882c91dd9e9218647d17b). Its model card identifies Apache-2.0 and names [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) as the base model. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): Bon's MIT license does not relicense these model weights, NVIDIA libraries, or downloaded tools.
