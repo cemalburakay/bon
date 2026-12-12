@@ -225,3 +225,88 @@ class BonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortabilityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import re
+        cls.re = re
+        cls.lock = json.loads((ROOT / "tools" / "tool-lock.json").read_text(encoding="utf-8"))
+
+    def test_default_model_is_a_known_tag_with_runtime_profile(self):
+        models = self.lock["models"]
+        self.assertIn(models["default"], models["tags"])
+        self.assertIn(models["default"], models["runtime"])
+
+    def test_scripts_do_not_hardcode_the_default_tag(self):
+        for name in ("setup-repo-mac.sh", "bon", "scripts/setup-repo.ps1", "setup-repo-win.cmd", "bon.cmd"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"bon2(\.5)?:27b", name)
+
+    def test_mac_setup_lock_keys_resolve(self):
+        text = (ROOT / "setup-repo-mac.sh").read_text(encoding="utf-8")
+        keys = set(self.re.findall(r'\$\(lock ([A-Za-z0-9_.$]+)\)', text))
+        self.assertTrue(keys)
+        for key in keys:
+            for arch in ("arm64", "x64") if "$ARCH" in key else (None,):
+                node = self.lock
+                for part in (key.replace("$ARCH", arch) if arch else key).split("."):
+                    self.assertIn(part, node, key)
+                    node = node[part]
+
+    def test_mac_requirements_are_fully_hash_pinned(self):
+        for arch, rel in self.lock["macos"]["requirements"].items():
+            lines = [l for l in (ROOT / rel).read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
+            self.assertGreater(len(lines), 10, arch)
+            for line in lines:
+                self.assertRegex(line, r"^[a-z0-9-]+==[\w.]+ --hash=sha256:[0-9a-f]{64}$")
+            self.assertTrue(any(l.startswith("huggingface-hub==") for l in lines))
+
+    def test_mac_archive_pins_cover_both_architectures(self):
+        mac = self.lock["macos"]
+        for arch in ("arm64", "x64"):
+            self.assertRegex(mac["python"]["archives"][arch]["sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(mac["runtime"]["archives"][arch]["sha256"], r"^[0-9a-f]{64}$")
+            self.assertIn(self.lock["runtime"]["release"].split("-", 1)[1].split("-")[0], mac["runtime"]["archives"][arch]["filename"])
+
+    def test_mac_scripts_are_posix_sh(self):
+        for name in ("setup-repo-mac.sh", "bon"):
+            data = (ROOT / name).read_bytes()
+            self.assertTrue(data.startswith(b"#!/bin/sh\n"), name)
+            self.assertNotIn(b"\r\n", data, name)
+
+    def test_requirements_match_windows_lock_versions_and_arch_sets(self):
+        norm = lambda n: n.lower().replace("_", "-")
+        win = {norm(p["name"]): p["version"] for p in self.lock["python_packages"]}
+        sets = {}
+        for arch, rel in self.lock["macos"]["requirements"].items():
+            pins = {}
+            for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
+                if line and not line.startswith("#"):
+                    name, version = line.split(" ")[0].split("==")
+                    pins[name] = version
+            sets[arch] = set(pins)
+            for name, version in pins.items():
+                self.assertEqual(win.get(name), version, f"{arch}:{name} differs from the Windows lock")
+        self.assertEqual(sets["arm64"], sets["x64"])
+
+    def test_apple_silicon_pins_are_arm64_only(self):
+        mac = self.lock["macos"]
+        self.assertIn("aarch64-apple-darwin", mac["python"]["archives"]["arm64"]["url"])
+        name = mac["runtime"]["archives"]["arm64"]["filename"]
+        self.assertTrue(name.endswith("macos-arm64.tar.gz"), name)
+        self.assertNotIn("x64", name)
+
+    def test_windows_runtime_is_cuda13(self):
+        runtime = self.lock["runtime"]
+        self.assertTrue(runtime["cuda_version"].startswith("13."))
+        for archive in runtime["archives"]:
+            self.assertIn("cuda-13", archive["filename"])
+
+    def test_platform_selection_for_apple_silicon(self):
+        with patch.object(sys, "platform", "darwin"):
+            app = runpy.run_path(str(SOURCE))
+        self.assertEqual(app["SERVER"].parts[-3:], ("tools", "prism-macos", "llama-server"))
+        self.assertEqual(app["SETUP_HINT"], "setup-repo-mac.sh")

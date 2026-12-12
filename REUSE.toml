@@ -37,11 +37,13 @@ path = [
   "assets/bon-mark.svg",
   "bon.cmd",
   "bon",
-  "setup-mac.sh",
+  "setup-repo-mac.sh",
   "scripts/bon.py",
   "scripts/setup-repo.ps1",
-  "setup-repo.cmd",
+  "setup-repo-win.cmd",
   "tests/test_bon.py",
+  "tools/requirements-macos-arm64.txt",
+  "tools/requirements-macos-x64.txt",
   "tools/tool-lock.json"
 ]
 precedence = "closest"
