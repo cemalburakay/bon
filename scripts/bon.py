@@ -327,7 +327,15 @@ def pull_model(tag):
     tag=tag.casefold()
     model=get_model(tag)
     print(f"[PULL] Ready: {tag} — {MODEL_SPECS[tag]['label']} ({model.stat().st_size:,} bytes).")
+def port_is_available(port):
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+            probe.bind(('127.0.0.1',port))
+        return True
+    except OSError: return False
 def healthy():
+    # A port that can still be bound has no server; skip the slow refused-connection timeout.
+    if port_is_available(PORT): return False
     try:
         with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/health',timeout=2) as response:
             if response.status!=200: return False
@@ -338,12 +346,6 @@ def healthy():
 SERVER_START_LOCK=WORK/'server.start.lock'
 SERVER_CLIENT_DIR=WORK/'server_clients'
 SERVER_STATE_FILE=WORK/'server.state.json'
-def port_is_available(port):
-    try:
-        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
-            probe.bind(('127.0.0.1',port))
-        return True
-    except OSError: return False
 def find_available_port(start=DEFAULT_PORT):
     for candidate in range(max(1,start),min(65535,start+101)):
         if port_is_available(candidate): return candidate
@@ -427,12 +429,26 @@ def stop_orphaned_server():
             except OSError: pass
     try: SERVER_STATE_FILE.unlink()
     except FileNotFoundError: pass
+# When the server dies (normally because the GPU ran out of memory) Bon restarts it one step lower
+# on this ladder and repeats the request, so a GPU overflow slows Bon down instead of ending the session.
+FALLBACK_STEPS=(
+    ('full GPU profile',{}),
+    ('GPU without speculative decoding',{'spec':False}),
+    ('model on the GPU, KV cache in system RAM',{'spec':False,'kvo':False}),
+    ('half of the model on the GPU',{'spec':False,'kvo':False,'ngl':'32'}),
+    ('CPU and system RAM only',{'spec':False,'kvo':False,'ngl':'0'}),
+)
+SERVER_FALLBACK_LEVEL=0
+def reset_server_fallback():
+    global SERVER_FALLBACK_LEVEL
+    SERVER_FALLBACK_LEVEL=0
 def server_command(model,tag,context_tokens=None,slots=None):
+    step=FALLBACK_STEPS[SERVER_FALLBACK_LEVEL][1]
     slots=slots or default_slots_for(tag)
     runtime=MODEL_RUNTIME[tag]
     kv_type=KV_CACHE_OVERRIDE or runtime['kv']
     ubatch_size=UBATCH_SIZE if UBATCH_OVERRIDE is not None else runtime['ubatch']
-    gpu_layers=runtime.get('gpu_layers','99')
+    gpu_layers=step.get('ngl',runtime.get('gpu_layers','99'))
     fit=runtime.get('fit','off')
     return [SERVER,'-m',model,'--host','127.0.0.1','--port',str(PORT),
         # Keep the validated models fully offloaded to the GPU.
@@ -441,7 +457,7 @@ def server_command(model,tag,context_tokens=None,slots=None):
         '-c',str(context_for(tag,context_tokens)),'-n',str(REQUEST_MAX_OUTPUT_TOKENS),
         '-b',str(BATCH_SIZE),'-ub',str(ubatch_size),'-np',str(slots),
         # KV offload is explicitly enabled and CPU KV placement is disabled.
-        '-kvo','-ctk',kv_type,'-ctv',kv_type,
+        '-kvo' if step.get('kvo',True) else '-nkvo','-ctk',kv_type,'-ctv',kv_type,
         '-fa',FLASH_ATTN,'-rea','off','-s',str(DETERMINISTIC_SEED),'--temp','0','--top-k','1','--top-p','1',
         '--min-p','0','--typical-p','1','--top-n-sigma','-1','--mirostat','0','--repeat-last-n',str(REPEAT_LAST_N),
         '--repeat-penalty',str(REPEAT_PENALTY),'--presence-penalty',str(PRESENCE_PENALTY),'--frequency-penalty',str(FREQUENCY_PENALTY),'--dry-multiplier','0','--xtc-probability','0',
@@ -451,7 +467,7 @@ def server_command(model,tag,context_tokens=None,slots=None):
         # Polling reduces scheduler wake-up latency without changing model output.
         '--poll','100','--poll-batch','1',
         # Speculative decoding (MTP draft head) when the model profile defines it.
-        *runtime.get('spec_darwin' if sys.platform=='darwin' else 'spec',runtime.get('spec',[]))]
+        *(runtime.get('spec_darwin' if sys.platform=='darwin' else 'spec',runtime.get('spec',[])) if step.get('spec',True) else [])]
 def acquire_server_start_lock(timeout=240):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
@@ -469,13 +485,38 @@ def release_server_start_lock():
     try: SERVER_START_LOCK.unlink()
     except FileNotFoundError: pass
 def warm_up_server():
-    # The first real request makes llama-server grow its CUDA compute pool. On an 8 GiB card with a large
-    # context a cold first prompt can crash the server, while a tiny first request avoids it (see BENCHMARKS.md).
-    payload=json.dumps({'messages':[{'role':'user','content':'Merhaba'}],'max_tokens':8,'temperature':0,'cache_prompt':False}).encode('utf-8')
-    request=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/chat/completions',data=payload,headers={'Content-Type':'application/json'})
-    try:
-        with urllib.request.urlopen(request,timeout=120) as response: response.read()
-    except (OSError,urllib.error.URLError): pass
+    # Two small requests before the first real one. Measured on an 8 GiB card: a cold llama-server crashes
+    # when its very first request is more than a few tokens at a large context, but not after a tiny one.
+    # The second request carries Bon's real system prompt and tool definition, so that shared prefix is
+    # already in the prompt cache when the user's first question arrives. Returns False if either fails.
+    tiny={'messages':[{'role':'user','content':'Merhaba'}],'max_tokens':1,'temperature':0,'cache_prompt':False}
+    primed=build_chat_payload([{'role':'system','content':load_instructions()},{'role':'user','content':'Merhaba'}],stream=False,max_tokens=1,include_tools=True)
+    for payload in (tiny,primed):
+        request=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/chat/completions',data=json.dumps(payload,ensure_ascii=False).encode('utf-8'),headers={'Content-Type':'application/json'})
+        try:
+            with urllib.request.urlopen(request,timeout=300) as response: response.read()
+        except (OSError,urllib.error.URLError): return False
+    return True
+def start_server_resilient(model,tag,context_tokens=None,slots=None):
+    # Start the server, stepping down the fallback ladder until a profile starts.
+    global SERVER_FALLBACK_LEVEL
+    while True:
+        try: return start_server(model,tag,context_tokens,slots)
+        except RuntimeError as error:
+            if SERVER_FALLBACK_LEVEL>=len(FALLBACK_STEPS)-1 or 'shared' in str(error) or 'BON_PORT' in str(error): raise
+            SERVER_FALLBACK_LEVEL+=1
+            print(f'[REPL] The model server did not start; retrying with: {FALLBACK_STEPS[SERVER_FALLBACK_LEVEL][0]} ...',flush=True)
+def recover_server(proc,lf,model,tag,context_tokens=None,slots=None):
+    # The server died while answering. Restart it one step lower and let the caller repeat the request.
+    global SERVER_FALLBACK_LEVEL
+    try: stop_server(proc,lf)
+    except (OSError,subprocess.SubprocessError): pass
+    stop_orphaned_server()
+    if SERVER_FALLBACK_LEVEL>=len(FALLBACK_STEPS)-1:
+        raise RuntimeError('The model server stopped even on the CPU-only profile; see .models/server.log.')
+    SERVER_FALLBACK_LEVEL+=1
+    print(f'\n[REPL] The model server stopped (usually the GPU ran out of memory). Restarting with: {FALLBACK_STEPS[SERVER_FALLBACK_LEVEL][0]} ...',flush=True)
+    return start_server_resilient(model,tag,context_tokens,slots)
 def start_server(model,tag,context_tokens=None,slots=None):
     global PORT
     # Multiple REPL processes share one server/model.  Only the first process
@@ -503,14 +544,19 @@ def start_server(model,tag,context_tokens=None,slots=None):
                     raise RuntimeError(f'BON_PORT {PORT} became unavailable before llama-server could start.')
                 lf.close(); PORT=find_available_port(max(DEFAULT_PORT+1,PORT+1)); lf=log.open('w',encoding='utf-8')
             proc=subprocess.Popen(server_command(model,tag,context_tokens,slots),cwd=SERVER.parent,env=env,stdout=lf,stderr=subprocess.STDOUT,text=True,creationflags=creation_flags)
-            for _ in range(90):
+            deadline=time.monotonic()+180
+            while time.monotonic()<deadline:
                 if healthy():
-                    warm_up_server()
+                    if not warm_up_server():
+                        # The server died or refused the warm-up: report a failed start so the caller can step down.
+                        try: proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired: proc.kill(); proc.wait(timeout=5)
+                        break
                     write_server_state(proc,model,tag,context_tokens or context_for(tag),slots or default_slots_for(tag))
                     return proc,lf,True
                 if proc.poll() is not None:
                     break
-                time.sleep(2)
+                time.sleep(0.1)
             if proc.poll() is not None:
                 lf.flush(); lf.close()
                 try: log_text=log.read_text(encoding='utf-8',errors='replace').casefold()
@@ -577,7 +623,15 @@ def main():
     try:
         lease=register_server_client()
         active_context=context_for(current_tag)
-        model=get_model(current_tag); proc,lf,server_owned=start_server(model,current_tag,active_context,active_slots)
+        model=get_model(current_tag); proc,lf,server_owned=start_server_resilient(model,current_tag,active_context,active_slots)
+        def chat(messages,include_tools=False):
+            # Repeat the request after an automatic restart if the server died while answering.
+            nonlocal proc,lf,server_owned
+            while True:
+                try: return stream_chat(messages,include_tools=include_tools)
+                except OSError:
+                    if healthy(): raise
+                    proc,lf,server_owned=recover_server(proc,lf,model,current_tag,active_context,active_slots)
         shared_note='Started a new shared server.' if server_owned else 'Connected to the existing shared server.'
         print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). Exit: /exit\n")
         history=[]; history_enabled=False
@@ -622,7 +676,7 @@ def main():
                 try:
                     new_model=get_model(requested)
                     target_context=context_for(requested)
-                    proc,lf,server_owned=start_server(new_model,requested,target_context,target_slots); current_tag=requested; model=new_model; active_context=target_context; active_slots=target_slots; history.clear()
+                    reset_server_fallback(); proc,lf,server_owned=start_server(new_model,requested,target_context,target_slots); current_tag=requested; model=new_model; active_context=target_context; active_slots=target_slots; history.clear()
                     print(f"[REPL] Active model: {current_tag} — {MODEL_SPECS[current_tag]['label']}; total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}; slots: {active_slots}. History cleared.")
                 except Exception as e:
                     print(f'[ERROR] Could not load {requested}: {e}')
@@ -651,7 +705,7 @@ def main():
                 print(f'[REPL] Changing parallel slots: {old_slots} -> {new_slots} ...')
                 stop_server(proc,lf); proc=None; lf=None
                 try:
-                    proc,lf,server_owned=start_server(model,current_tag,active_context,new_slots); active_slots=new_slots
+                    reset_server_fallback(); proc,lf,server_owned=start_server(model,current_tag,active_context,new_slots); active_slots=new_slots
                     print(f"[REPL] Slots: {active_slots}; total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}.")
                 except Exception as e:
                     print(f'[ERROR] Slot change failed: {e}')
@@ -685,7 +739,7 @@ def main():
                 print(f'[REPL] Changing context: {old_context:,} -> {new_context:,} ...')
                 stop_server(proc,lf); proc=None; lf=None
                 try:
-                    proc,lf,server_owned=start_server(model,current_tag,new_context,active_slots); active_context=new_context
+                    reset_server_fallback(); proc,lf,server_owned=start_server(model,current_tag,new_context,active_slots); active_context=new_context
                     print(f"[REPL] Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}; slots: {active_slots}.")
                 except Exception as e:
                     print(f'[ERROR] Context change failed: {e}')
@@ -719,11 +773,11 @@ def main():
                     assistant_tool_message={'role':'assistant','content':'','tool_calls':[tool_call]}
                     tool_message={'role':'tool','tool_call_id':call_id,'name':'web_search',
                                   'content':tool_result_content(forced_search_query,search_results,search_error)}
-                    final=stream_chat([{'role':'system','content':instructions}]+current_messages+[assistant_tool_message,tool_message])
+                    final=chat([{'role':'system','content':instructions}]+current_messages+[assistant_tool_message,tool_message])
                     reply=final['reply']; repetition=final['repetition']; stopped_for_repetition=final['stopped_for_repetition']
                     turn_history.extend([assistant_tool_message,tool_message,{'role':'assistant','content':reply}])
                 else:
-                    initial=stream_chat([{'role':'system','content':instructions}]+current_messages,include_tools=True)
+                    initial=chat([{'role':'system','content':instructions}]+current_messages,include_tools=True)
                     repetition=initial['repetition']; stopped_for_repetition=initial['stopped_for_repetition']
                     tool_calls=initial['tool_calls']
                     if not tool_calls:
@@ -754,7 +808,7 @@ def main():
                             }
                             tool_message={'role':'tool','tool_call_id':call_id,'name':'web_search',
                                           'content':tool_result_content(query,search_results,search_error or tool_error)}
-                            final=stream_chat([{'role':'system','content':instructions}]+current_messages+[assistant_tool_message,tool_message])
+                            final=chat([{'role':'system','content':instructions}]+current_messages+[assistant_tool_message,tool_message])
                             reply=final['reply']; repetition=final['repetition']; stopped_for_repetition=final['stopped_for_repetition']
                             turn_history.extend([assistant_tool_message,tool_message,{'role':'assistant','content':reply}])
                 if not reply:
@@ -767,7 +821,7 @@ def main():
                     print('Sources:')
                     for i,item in enumerate(search_results,1): print(f"[{i}] {item['title']} — {item['url']}")
                 if history_enabled: history.extend(turn_history)
-            except (OSError,KeyError,TypeError,json.JSONDecodeError) as e: print(f'\n[ERROR] Could not receive a response: {e}')
+            except (OSError,RuntimeError,KeyError,TypeError,json.JSONDecodeError) as e: print(f'\n[ERROR] Could not receive a response: {e}')
     finally:
         clients_remain=release_server_client(lease)
         if clients_remain:
