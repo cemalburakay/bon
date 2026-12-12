@@ -13,8 +13,11 @@ try:
     MODEL_RUNTIME=TOOL_LOCK['models']['runtime']
     DEFAULT_MODEL_TAG=TOOL_LOCK['models']['default']
     WORK=ROOT/TOOL_LOCK['layout']['model_dir']
-    # macOS: the pinned Prism build is installed under tools/prism-macos/ by setup-mac.sh.
-    SERVER=(ROOT/'tools'/'prism-macos'/'llama-server') if sys.platform=='darwin' else ROOT/'tools'/TOOL_LOCK['layout']['runtime_dir']/TOOL_LOCK['runtime']['server_executable']
+    # The pinned llama-server location comes from the lock file, per platform.
+    if sys.platform=='darwin':
+        SERVER=ROOT/'tools'/TOOL_LOCK['layout']['macos_runtime_dir']/TOOL_LOCK['macos']['runtime']['server_executable']
+    else:
+        SERVER=ROOT/'tools'/TOOL_LOCK['layout']['runtime_dir']/TOOL_LOCK['runtime']['server_executable']
 except (OSError,KeyError,TypeError,ValueError) as error:
     raise SystemExit(f'[ERROR] Could not load the pinned tool lock: {TOOL_LOCK_FILE} ({error})')
 TAG_CHOICES='|'.join(MODEL_SPECS)
@@ -29,6 +32,7 @@ DEFAULT_PORT=8080; PORT=DEFAULT_PORT
 INSTRUCTIONS_FILE=ROOT/TOOL_LOCK['layout']['instructions_dir']/'bon-general-assistant.md'
 MODEL_INTEGRITY_DIR=WORK/'.integrity'
 DETERMINISTIC_SEED=42
+SETUP_HINT='setup-repo-mac.sh' if sys.platform=='darwin' else 'setup-repo-win.cmd'
 def fail(m): raise SystemExit(f'\n[ERROR] {m}\n')
 # Performance mode: keep the model and KV cache on the GPU. A 262K context is
 # supported, but allocating it for every short REPL turn makes TTFT needlessly
@@ -54,7 +58,7 @@ FLASH_ATTN=os.environ.get('BON_FLASH_ATTN','on')
 BATCH_SIZE=int(os.environ.get('BON_BATCH_SIZE','2048'))
 UBATCH_OVERRIDE=os.environ.get('BON_UBATCH_SIZE')
 UBATCH_SIZE=int(UBATCH_OVERRIDE or '512')
-THREADS=int(os.environ.get('BON_THREADS','24'))
+THREADS=int(os.environ.get('BON_THREADS') or max(1,min(os.cpu_count() or 4,24)))
 REPEAT_LAST_N=int(os.environ.get('BON_REPEAT_LAST_N','256'))
 REPEAT_PENALTY=float(os.environ.get('BON_REPEAT_PENALTY','1.10'))
 PRESENCE_PENALTY=float(os.environ.get('BON_PRESENCE_PENALTY','0.0'))
@@ -248,7 +252,7 @@ def load_instructions():
 def prepare():
     WORK.mkdir(exist_ok=True)
     if not SERVER.is_file():
-        fail(f'Portable inference runtime is missing: {SERVER}. Run setup-repo.cmd first.')
+        fail(f'Portable inference runtime is missing: {SERVER}. Run {SETUP_HINT} first.')
 def sha256_file(path):
     digest=hashlib.sha256()
     with Path(path).open('rb') as source:
@@ -283,7 +287,7 @@ def ensure_model_notices(tag):
             continue
         try: from huggingface_hub import hf_hub_download
         except ImportError:
-            fail('The pinned huggingface_hub package is missing. Run setup-repo.cmd to repair the Bon environment.')
+            fail(f'The pinned huggingface_hub package is missing. Run {SETUP_HINT} to repair the Bon environment.')
         downloaded=Path(hf_hub_download(spec['repo'],notice['file'],revision=spec['revision'],local_dir=notice_dir,force_download=local_notice.is_file()))
         if sha256_file(downloaded)!=notice['sha256']:
             raise RuntimeError(f'Upstream legal-file SHA-256 mismatch for {tag}: {notice["file"]}.')
@@ -313,7 +317,7 @@ def get_model(tag):
         return local_model
     try: from huggingface_hub import hf_hub_download
     except ImportError:
-        fail('The pinned huggingface_hub package is missing. Run setup-repo.cmd to repair the Bon environment.')
+        fail(f'The pinned huggingface_hub package is missing. Run {SETUP_HINT} to repair the Bon environment.')
     downloaded=Path(hf_hub_download(spec['repo'],spec['file'],revision=spec['revision'],local_dir=WORK,force_download=force_download))
     if downloaded.stat().st_size!=expected_size:
         raise RuntimeError(f'Model download has an unexpected size: {downloaded.stat().st_size} bytes; expected {expected_size}.')
@@ -475,6 +479,7 @@ def start_server(model,tag,context_tokens=None,slots=None):
     runtime_dirs=[SERVER.parent]
     env=os.environ.copy(); env['PATH']=os.pathsep.join(str(p) for p in runtime_dirs if p.exists())+os.pathsep+env.get('PATH','')
     if os.name=='nt': env['CUDA_MODULE_LOADING']='LAZY'
+    elif sys.platform=='darwin': env['DYLD_LIBRARY_PATH']=str(SERVER.parent)+os.pathsep+env.get('DYLD_LIBRARY_PATH','')
     log=WORK/'server.log'; lf=log.open('w',encoding='utf-8')
     proc=None
     try:

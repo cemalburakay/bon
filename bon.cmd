@@ -23,7 +23,7 @@ if not exist "%BON_ROOT%\scripts\bon.py" (
 set "BON_PYTHON=%BON_ROOT%\.venv\Scripts\python.exe"
 if not exist "%BON_PYTHON%" (
     echo [ERROR] The repo-local Python runtime was not found: "%BON_PYTHON%"
-    echo Run setup-repo.cmd first.
+    echo Run setup-repo-win.cmd first.
     set "BON_EXIT=2"
     goto :finish
 )

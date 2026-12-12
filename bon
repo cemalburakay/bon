@@ -1,13 +1,21 @@
-#!/bin/zsh
-# Bon launcher for macOS (Apple Silicon).
-# Usage: ./bon [run <tag> | pull <tag> | --help]. With no arguments, Bonsai 2.5 is started.
-export BON_THREADS="${BON_THREADS:-6}"   # Apple M3 Pro: six performance cores
-export PYTHONDONTWRITEBYTECODE=1
-export PYTHONUTF8=1
-export PYTHONUNBUFFERED=1
+#!/bin/sh
+# Bon launcher for macOS. Uses only the repo-local Python created by ./setup-repo-mac.sh.
+# Usage: ./bon [run <tag> | pull <tag> | --help]. With no arguments the default model from tools/tool-lock.json starts.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-# Use certifi's CA bundle when it is available; some python.org builds lack system roots.
-CERT_FILE="$("$ROOT/.venv/bin/python" -m certifi 2>/dev/null || true)"
+PYBIN="$ROOT/tools/python-macos/bin/python3"
+if [ ! -x "$PYBIN" ]; then
+  echo "[ERROR] The repo-local Python was not found: $PYBIN" >&2
+  echo "Run ./setup-repo-mac.sh first." >&2
+  exit 2
+fi
+export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PYTHONUTF8=1 PYTHONUNBUFFERED=1
+unset PYTHONHOME PYTHONPATH VIRTUAL_ENV
+# Use performance cores by default on Apple Silicon; fall back to physical cores.
+if [ -z "${BON_THREADS:-}" ]; then
+  BON_THREADS="$(sysctl -n hw.perflevel0.logicalcpu 2>/dev/null || sysctl -n hw.physicalcpu 2>/dev/null || echo 4)"
+  export BON_THREADS
+fi
+# python-build-standalone ships no system CA roots; use the pinned certifi bundle.
+CERT_FILE="$("$PYBIN" -I -m certifi 2>/dev/null || true)"
 if [ -n "$CERT_FILE" ]; then export SSL_CERT_FILE="$CERT_FILE"; fi
-if [ $# -eq 0 ]; then set -- run bon2.5:27b-5gb; fi
-exec "$ROOT/.venv/bin/python" -B "$ROOT/scripts/bon.py" "$@"
+exec "$PYBIN" -B "$ROOT/scripts/bon.py" "$@"
