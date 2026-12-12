@@ -22,8 +22,8 @@ class BonTests(unittest.TestCase):
         cls.app = runpy.run_path(str(SOURCE))
 
     def test_brand_default_and_model_tags(self):
-        self.assertEqual(self.app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb")
-        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2:27b-5gb", "bon2:27b-7gb", "bon2.5:27b-5gb", "bon2.5:27b-7gb"})
+        self.assertEqual(self.app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb-mtp")
+        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2:27b-5gb", "bon2:27b-7gb", "bon2.5:27b-5gb", "bon2.5:27b-5gb-mtp", "bon2.5:27b-7gb"})
         self.assertTrue((ROOT / ".instructions" / "bon-general-assistant.md").is_file())
         self.assertIn("Bon uygulamasında", self.app["load_instructions"]())
 
@@ -68,11 +68,11 @@ class BonTests(unittest.TestCase):
             text=True,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        self.assertIn("Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb> | pull <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb>]", result.stdout)
+        self.assertIn("Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb|bon2.5:27b-5gb-mtp> | pull <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb|bon2.5:27b-5gb-mtp>]", result.stdout)
 
     def test_run_command_selects_requested_model(self):
         parse = self.app["parse_cli_args"]
-        self.assertEqual(parse([]), ("run", "bon2.5:27b-5gb"))
+        self.assertEqual(parse([]), ("run", "bon2.5:27b-5gb-mtp"))
         self.assertEqual(parse(["run", "BON2:27B-7GB"]), ("run", "bon2:27b-7gb"))
         self.assertEqual(parse(["pull", "bon2:27b-7gb"]), ("pull", "bon2:27b-7gb"))
         with self.assertRaises(SystemExit):
@@ -310,3 +310,32 @@ class PortabilityTests(unittest.TestCase):
             app = runpy.run_path(str(SOURCE))
         self.assertEqual(app["SERVER"].parts[-3:], ("tools", "prism-macos", "llama-server"))
         self.assertEqual(app["SETUP_HINT"], "setup-repo-mac.sh")
+
+    def test_tuned_default_profile_for_8gb_gpus(self):
+        models = self.lock["models"]
+        self.assertEqual(models["default"], "bon2.5:27b-5gb-mtp")
+        self.assertEqual(models["default_macos"], "bon2.5:27b-5gb")
+        profile = models["runtime"][models["default"]]
+        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q8_0", 256, 16384, 1))
+        self.assertEqual(profile["spec"][:2], ["--spec-type", "draft-mtp"])
+        for tag in ("bon2:27b-5gb", "bon2.5:27b-5gb"):
+            self.assertEqual(models["runtime"][tag]["kv"], "q8_0")  # f16 KV overflows 8 GiB VRAM
+
+    def test_server_command_uses_speculative_profile(self):
+        app = runpy.run_path(str(SOURCE))
+        cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"], slots=1)]
+        self.assertIn("draft-mtp", cmd)
+        self.assertEqual(cmd[cmd.index("-ctk") + 1], "q8_0")
+        self.assertEqual(cmd[cmd.index("-c") + 1], "16384")
+        self.assertEqual(app["default_slots_for"](app["DEFAULT_MODEL_TAG"]), 1)
+
+    def test_mtp_tag_pins_a_verified_file(self):
+        tag = self.lock["models"]["tags"]["bon2.5:27b-5gb-mtp"]
+        self.assertEqual(tag["file"], "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf")
+        self.assertEqual(tag["size"], 6232818944)
+        self.assertRegex(tag["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_macos_default_is_the_plain_model(self):
+        with patch.object(sys, "platform", "darwin"):
+            app = runpy.run_path(str(SOURCE))
+        self.assertEqual(app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb")
