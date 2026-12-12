@@ -52,6 +52,34 @@ function Get-Sha256 {
     }
 }
 
+function Expand-ZipArchive {
+    # Dependency-free replacement for Expand-Archive: overwrites existing files and rejects path traversal.
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$DestinationPath
+    )
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $DestinationFull = [IO.Path]::GetFullPath($DestinationPath).TrimEnd('\') + '\'
+    [IO.Directory]::CreateDirectory($DestinationFull) | Out-Null
+    $Zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).Path)
+    try {
+        foreach ($Entry in $Zip.Entries) {
+            $Target = [IO.Path]::GetFullPath((Join-Path $DestinationFull $Entry.FullName))
+            if (-not $Target.StartsWith($DestinationFull, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Archive entry escapes the destination: $($Entry.FullName)"
+            }
+            if ($Entry.FullName.EndsWith('/') -or $Entry.FullName.EndsWith('\')) {
+                [IO.Directory]::CreateDirectory($Target) | Out-Null
+                continue
+            }
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target)) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Target, $true)
+        }
+    } finally {
+        $Zip.Dispose()
+    }
+}
+
 function Get-VerifiedDownload {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
@@ -151,7 +179,7 @@ function Install-PortableMsvcRuntime {
         if (-not (Test-Path -LiteralPath $DarkExe -PathType Leaf) -or
             (Get-Sha256 -Path $DarkExe) -ne $WixLock.extractor_sha256) {
             $WixArchive = Get-VerifiedAsset -Name $WixLock.archive -Uri $WixLock.url -ExpectedSha256 $WixLock.sha256
-            Expand-Archive -Path $WixArchive -DestinationPath $WixRoot -Force
+            Expand-ZipArchive -Path $WixArchive -DestinationPath $WixRoot
         }
         if ((Get-Sha256 -Path $DarkExe) -ne $WixLock.extractor_sha256) {
             throw 'The portable WiX extractor failed its checksum check.'
@@ -228,13 +256,13 @@ try {
     Write-Host 'UNATTENDED SETUP: upstream terms are acknowledged and accepted by the installing operator.'
     Write-Host 'Run this setup only if you accept the following applicable terms; no acceptance prompt will be shown.'
     Write-Host 'Bon source: MIT (LICENSE). External components retain their own licenses; see THIRD-PARTY-NOTICES.md.'
-    Write-Host 'NVIDIA CUDA 12.4: https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html'
+    Write-Host "NVIDIA CUDA $($ToolLock.runtime.cuda_version): $($ToolLock.runtime.cuda_eula_url)"
     Write-Host "Microsoft Visual C++ Runtime: $($ToolLock.msvc_runtime.license_url)"
     Write-Host "WiX extractor (MS-RL): $($ToolLock.wix.license_url)"
-    Write-Host 'Python: https://docs.python.org/3.12/license.html'
-    Write-Host 'Bonsai model (Apache-2.0): https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf'
+    Write-Host "Python: $($ToolLock.python.license_url)"
+    Write-Host 'Bonsai model (Apache-2.0): https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF'
     Write-Host 'This notice does not waive upstream obligations, certify redistribution rights, or record individual consent.'
-    foreach ($RequiredFile in @('bon.cmd', 'setup-repo.cmd', 'tools\tool-lock.json')) {
+    foreach ($RequiredFile in @('bon.cmd', 'setup-repo-win.cmd', 'tools\tool-lock.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $RequiredFile) -PathType Leaf)) {
             throw "Required source file is missing: $RequiredFile"
         }
@@ -272,7 +300,7 @@ try {
             }
             Get-ChildItem -LiteralPath $PythonRoot -Force | Remove-Item -Recurse -Force
         }
-        Expand-Archive -Path $PythonArchive -DestinationPath $PythonRoot -Force
+        Expand-ZipArchive -Path $PythonArchive -DestinationPath $PythonRoot
     } else {
         Write-Host "Portable Python $PythonVersion is already installed."
     }
@@ -311,7 +339,7 @@ try {
     $PipArchive = Get-VerifiedDownload -Uri $PipWheel.url -Destination (Join-Path $DownloadRoot $PipArchiveName) -ExpectedSha256 $PipArchiveSha256
     $PipMetadataDirectory = Join-Path $SitePackages "pip-$PipVersion.dist-info"
     if (-not (Test-Path -LiteralPath $PipMetadataDirectory -PathType Container)) {
-        Expand-Archive -Path $PipArchive -DestinationPath $SitePackages -Force
+        Expand-ZipArchive -Path $PipArchive -DestinationPath $SitePackages
     }
 
     $PreviousErrorActionPreference = $ErrorActionPreference
@@ -370,7 +398,7 @@ try {
     $VenvSitePackages = Join-Path $VenvRoot 'Lib\site-packages'
     New-Item -ItemType Directory -Path $VenvSitePackages -Force | Out-Null
     if (-not (Test-Path -LiteralPath (Join-Path $VenvSitePackages "pip-$PipVersion.dist-info") -PathType Container)) {
-        Expand-Archive -Path $PipArchive -DestinationPath $VenvSitePackages -Force
+        Expand-ZipArchive -Path $PipArchive -DestinationPath $VenvSitePackages
     }
     $VenvBytecodePolicy = Join-Path $VenvSitePackages 'disable-bytecode.pth'
     [IO.File]::WriteAllText($VenvBytecodePolicy, "import sys; sys.dont_write_bytecode = True`r`n", [Text.Encoding]::ASCII)
@@ -409,8 +437,12 @@ try {
         $CudaRuntimeLock = $ToolLock.runtime.archives[1]
         $PrismArchive = Get-VerifiedAsset -Name $PrismBinaryLock.filename -Uri "$PrismReleaseUrl/$($PrismBinaryLock.filename)" -ExpectedSha256 $PrismBinaryLock.sha256
         $CudaArchive = Get-VerifiedAsset -Name $CudaRuntimeLock.filename -Uri "$PrismReleaseUrl/$($CudaRuntimeLock.filename)" -ExpectedSha256 $CudaRuntimeLock.sha256
-        Expand-Archive -Path $PrismArchive -DestinationPath $PrismRoot -Force
-        Expand-Archive -Path $CudaArchive -DestinationPath $PrismRoot -Force
+        # Start from an empty runtime folder so files from a previous CUDA/runtime version cannot linger.
+        if ((Test-Path -LiteralPath $PrismRoot -PathType Container) -and ([IO.Path]::GetFullPath($PrismRoot) -eq [IO.Path]::GetFullPath((Join-Path $ToolsRoot $ToolLock.layout.runtime_dir)))) {
+            Get-ChildItem -LiteralPath $PrismRoot -Force | Remove-Item -Recurse -Force
+        }
+        Expand-ZipArchive -Path $PrismArchive -DestinationPath $PrismRoot
+        Expand-ZipArchive -Path $CudaArchive -DestinationPath $PrismRoot
         if (-not (Test-Path -LiteralPath $PrismServer -PathType Leaf)) {
             throw "The Prism archive did not contain llama-server.exe at the expected path: $PrismServer"
         }
@@ -438,6 +470,11 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $PrismRoot 'THIRD-PARTY-LICENSES.txt'), $RuntimeLicenseText, [Text.UTF8Encoding]::new($false))
 
+    $DriverVersion = ''
+    try { $DriverVersion = (& nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1) } catch { }
+    if ($DriverVersion -and [version]($DriverVersion.Trim()) -lt [version]'580.0') {
+        Write-Warning "NVIDIA driver $DriverVersion is older than 580, which CUDA 13 needs; update the driver or Bon will run on CPU."
+    }
     $ErrorActionPreference = 'Continue'
     $DeviceList = (& $PrismServer --list-devices 2>&1 | Out-String).Trim()
     $DeviceExitCode = $LASTEXITCODE
@@ -450,8 +487,8 @@ try {
 
     $ConfiguredDefault = (& $VenvPythonExe -c "import runpy,sys; print(runpy.run_path(sys.argv[1])['DEFAULT_MODEL_TAG'])" $BonSourceFile 2>&1 | Out-String).Trim()
     $DefaultModelTag = $ToolLock.models.default
-    if ($LASTEXITCODE -ne 0 -or $ConfiguredDefault -ne $DefaultModelTag -or $DefaultModelTag -ne 'bon2.5:27b-5gb') {
-        throw "The application default model must remain bon2.5:27b-5gb; found '$ConfiguredDefault'."
+    if ($LASTEXITCODE -ne 0 -or $ConfiguredDefault -ne $DefaultModelTag -or -not $ToolLock.models.tags.PSObject.Properties[$DefaultModelTag]) {
+        throw "The application default model '$ConfiguredDefault' does not match the lock file default '$DefaultModelTag' or is not a known tag."
     }
     & $VenvPythonExe $BonSourceFile pull $DefaultModelTag
     if ($LASTEXITCODE -ne 0) {
@@ -471,8 +508,8 @@ try {
 
     Write-Host ''
     Write-Host 'Setup completed.'
-    Write-Host 'Default model: bon2.5:27b-5gb (installed).'
-    Write-Host 'Optional model bon2:27b-7gb is not pulled automatically; use: bon pull bon2:27b-7gb'
+    Write-Host "Default model: $DefaultModelTag (installed)."
+    Write-Host 'Other models are not pulled automatically; list them with: bon --help, then: bon pull <tag>'
     Write-Host 'Start chatting with: bon'
     if (-not $SkipPathRegistration) {
         Write-Host 'Open a new terminal before using the bon command from another directory.'
