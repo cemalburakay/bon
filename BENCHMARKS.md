@@ -4,7 +4,7 @@ Everything here was measured on one machine (RTX 4060 Laptop GPU 8 GiB, driver 5
 
 ## The default profile
 
-`bon2.5:27b-5gb-mtp`, CUDA 13.3, `-ngl 99` (all layers on the GPU), `-kvo` (KV cache on the GPU), `-fa on` (flash attention), q4_0 K and V cache, 40,960-token context in one slot (32,768 input + 8,192 output), ubatch 256, batch 2048, `draft-mtp` with 2 drafts, plus a tiny warm-up request when the server starts.
+`bon2.5:27b-5gb-mtp`, CUDA 13.3, `-ngl 99` (all layers on the GPU), `-kvo` (KV cache on the GPU), `-fa on` (flash attention), q4_0 K and V cache, 40,960-token context in one slot (32,768 input + 8,192 output), ubatch 256, batch 2048, `draft-mtp` with 2 drafts, plus two small warm-up requests when the server starts.
 
 | Final benchmark through Bon's own start path | Prompt tokens | Generated | TTFT | Prefill | Decode |
 |---|---:|---:|---:|---:|---:|
@@ -27,6 +27,69 @@ VRAM use is 7,715 MiB of 8,188 MiB. Before tuning (f16 KV, two slots, no MTP) th
 7. **Draft length 2 is best.** 3 drafts accept 31% of tokens, 2 accept 39%, 1 accepts 57% but gains less speed.
 8. **ubatch 256 is best.** 128 and 192 are 7-13% slower; 320, 512 and 1024 crash or spill on this card. Thread count, polling, `-kvo` and batch size are within noise.
 9. **Context length is limited by a crash cliff, not only by VRAM.** With a cold server, a first large prompt crashed `llama-server` (CUDA allocation error) at every context of 34,816 or more (0/3 at 34,816, 0/3 at 35,840, 0/4 at 36,864, 0/4 at 40,960) while 32,768 passed 4/4. A tiny warm-up request first changes this: 40,960 then passed 4/4 and 45,056 3/4. Bon now sends that warm-up whenever it starts a server, and 5/5 cold starts through Bon passed at 40,960 with a 32,039-token prompt. Larger contexts spill (56k: prefill 325 tok/s). 40,960 keeps about 450 MiB of VRAM free and no measurable slowdown on normal prompts; 45,056 leaves less than 400 MiB and is not used.
+
+## Second pass: start-up, first answer, and staying alive
+
+### Start-up and first answer
+
+Measured through Bon's own start path, three runs each, model file already in the operating system's file cache (a first load after a reboot also has to read 6.2 GB from disk and was not measured):
+
+| | Before | After |
+|---|---:|---:|
+| Process start to ready | 11.1 s | 3.9-4.4 s |
+| Time to first token of the first answer | 0.99 s (515 prompt tokens evaluated) | 0.23 s (491 of them already cached) |
+| Time to first token of the next answer | 0.11 s | 0.11-0.13 s |
+
+- Bon's health check waited 2 s for a refused connection every time it ran while no server was listening, several times per start. It now returns at once when the port can still be bound, and the start loop checks every 0.1 s instead of every 2 s.
+- The warm-up is two requests: a tiny one, then one with Bon's real system prompt and tool definition, which leaves that 491-token prefix in the prompt cache for the first question.
+- A cold server whose first request is more than a few tokens crashes at this context size (3 of 3 runs when the system-prompt request was sent first; 0 of about 30 runs after a tiny first request). That is why the tiny request comes first.
+- `llama-server` itself needs about 2.5 s from spawn to listening; `--no-warmup` did not change that.
+
+### Staying alive when the GPU runs out of memory
+
+If the server dies while starting or answering, Bon restarts it one step lower on this ladder and repeats the request. The context size is never reduced. Each step was started and measured with a 1,043-token prompt:
+
+| Step | Prefill | Decode | VRAM |
+|---|---:|---:|---:|
+| 0. Full GPU profile | 687 tok/s | 60.1 tok/s | 7,715 MiB |
+| 1. GPU without speculative decoding | 748 tok/s | 35.6 tok/s | 6,951 MiB |
+| 2. Model on the GPU, KV cache in system RAM | 529 tok/s | 12.4 tok/s | 5,755 MiB |
+| 3. Half of the model on the GPU | 179 tok/s | 6.1 tok/s | 3,051 MiB |
+| 4. CPU and system RAM only | 101 tok/s | 2.8 tok/s | 347 MiB |
+
+End-to-end checks in the real REPL: after the server was killed from outside, the next question was answered 6.6 s later on step 1. With a 65,536-token context and a prompt of about 47,000 tokens the server spilled into shared memory and answered in 236 s without stopping.
+
+### Settings re-tested at the final context (no change)
+
+Every row uses q4_0 KV, 40,960-token context, one slot. Prefill drifted from about 740 to 640 tok/s over the 40-minute run as the laptop warmed up (`p8_base` first, `p8_base_again` last), so differences of that size are not meaningful.
+
+| Config | Change from the default | VRAM MiB | Decode tok/s | TTFT 2.4k (s) | Prefill tok/s | Note |
+|---|---|---:|---:|---:|---:|---|
+| `p8_base` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0` | 7735 | 48.0 | 3.425 | 739.4 | |
+| `p8_dq4` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --spec-draft-type-k q4_0 --spec-draft-type-v q4_0` | — | 47.0 | — | — | crashed on the 2.4k prompt |
+| `p8_win1024` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --spec-draft-window 1024` | — | 47.6 | — | — | crashed on the 2.4k prompt |
+| `p8_win256` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --spec-draft-window 256` | — | 47.2 | — | — | crashed on the 2.4k prompt |
+| `p8_dq4_n3` | `0 --spec-draft-n-max 3 --spec-draft-p-min 0 --spec-draft-type-k q4_0 --spec-draft-type-v q4_0` | 7749 | 41.2 | 3.777 | 666.5 | |
+| `p8_win1024_n3` | `0 --spec-draft-n-max 3 --spec-draft-p-min 0 --spec-draft-window 1024` | 7721 | 41.8 | 3.843 | 654.0 | |
+| `p8_win1024_n4` | `0 --spec-draft-n-max 4 --spec-draft-p-min 0 --spec-draft-window 1024` | 7889 | 30.9 | 3.884 | 650.2 | |
+| `p8_win1024_n3_p03` | `0 --spec-draft-n-max 3 --spec-draft-p-min 0.3 --spec-draft-window 1024` | 7753 | 42.6 | 3.904 | 645.0 | |
+| `p8_win1024_n3_p06` | `0 --spec-draft-n-max 3 --spec-draft-p-min 0.6 --spec-draft-window 1024` | 7751 | 43.5 | 3.922 | 643.1 | |
+| `p8_n2_p03` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0.3` | 7745 | 46.5 | 3.862 | 650.5 | |
+| `p8_n1` | `0 --spec-draft-n-max 1 --spec-draft-p-min 0` | — | 48.6 | — | — | crashed on the 2.4k prompt |
+| `p8_chain` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 LLAMA_MTP_CHAIN=1` | 7743 | 47.2 | 3.925 | 641.6 | |
+| `p8_chain_n3_win` | `0 --spec-draft-n-max 3 --spec-draft-p-min 0 --spec-draft-window 1024 LLAMA_MTP_CHAIN=1` | 7735 | 41.3 | 3.924 | 640.6 | |
+| `p8_lean` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 LLAMA_MTP_PREFILL_LEAN=1` | 7733 | 46.6 | 3.841 | 656.7 | |
+| `p8_kern` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 GGML_CUDA_GDN_L8P=1 GGML_CUDA_FWHT_MMQ=1 GGML_CUDA_FWHT_MMQ_GLU=1` | 7735 | 46.8 | 4.02 | 631.0 | |
+| `p8_prio2` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --prio 2 --prio-batch 2` | 7735 | 46.5 | 3.948 | 636.1 | |
+| `p8_t6` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0  -t 6` | 7735 | 46.7 | 3.932 | 639.1 | |
+| `p8_t1` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0  -t 1` | 7735 | 46.5 | 3.944 | 639.2 | |
+| `p8_nobs` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --no-spec-draft-backend-sampling` | 7735 | 46.6 | 3.925 | 642.2 | |
+| `p8_ctxcp0` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0 --ctx-checkpoints 0` | 7727 | 47.3 | 3.807 | 658.7 | |
+| `p8_base_again` | `0 --spec-draft-n-max 2 --spec-draft-p-min 0` | 7735 | 46.9 | 3.975 | 635.4 | |
+
+- Draft length 3 or 4 stays slower than 2 even when it fits in VRAM (41 and 31 tok/s against 47-48); a probability cut-off does not rescue it.
+- A quantized or windowed draft cache, chained drafts, the kernels the vendor lists as "in testing", process priority, thread count (1, 6, 24) and draft sampling on the CPU do not beat the default. Three of the draft-cache variants crashed.
+- Speculative decoding is not bit-exact here: different draft settings gave different text for one of the two test prompts.
 
 ## Raw matrix
 

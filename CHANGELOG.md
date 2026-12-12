@@ -15,6 +15,9 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 - Default model `bon2.5:27b-5gb-mtp` (Ternary-Bonsai 2.5 27B PTQ1_0 with an MTP draft head, speculative decoding). Optional: `bon2.5:27b-5gb`, `bon2.5:27b-7gb`.
 - q4_0 KV cache everywhere, 40,960-token context (32,768 input + 8,192 output), one slot, ubatch 256, flash attention and full GPU offload, and a warm-up request after every server start (a cold first large prompt crashed llama-server above 32,768 tokens). On an RTX 4060 Laptop GPU (8 GiB) this gives about 50 tok/s decode and 3.5 s time-to-first-token for a 2.4k-token prompt, against 24 tok/s and 56.7 s before tuning. See [BENCHMARKS.md](BENCHMARKS.md).
 
+- Start-up is about 4 s instead of 11 s and the first answer starts in about 0.23 s instead of 1 s: instant health check when nothing listens, 0.1 s start polling, and a warm-up that primes the prompt cache with the system prompt.
+- Bon no longer stops when the GPU runs out of memory: if the server dies it is restarted one step lower (no speculative decoding, KV cache in RAM, half offload, CPU only) and the request is repeated.
+
 ### Application
 
 - Local CLI chat with model-selected web search, per-model runtime profiles in `tools/tool-lock.json`, and optional on-demand model downloads.
