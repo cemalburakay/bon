@@ -96,7 +96,7 @@ echo "$VERSION_OUT" | grep -q "$WANT_VERSION" || die "Unexpected llama-server ve
 echo "  $(echo "$VERSION_OUT" | head -1)"
 
 echo "[4/5] Application self-check"
-DEFAULT_TAG="$(lock models.default)"
+DEFAULT_TAG="$(lock models.default_macos)"
 CONFIGURED="$("$PYBIN" -I -c "import runpy,sys; print(runpy.run_path(sys.argv[1])['DEFAULT_MODEL_TAG'])" "$ROOT/scripts/bon.py")" || die "scripts/bon.py failed to load."
 [ "$CONFIGURED" = "$DEFAULT_TAG" ] || die "Default model mismatch: app '$CONFIGURED' vs lock '$DEFAULT_TAG'."
 echo "  default model: $DEFAULT_TAG"

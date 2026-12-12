@@ -11,7 +11,7 @@ try:
     TOOL_LOCK=json.loads(TOOL_LOCK_FILE.read_text(encoding='utf-8'))
     MODEL_SPECS=TOOL_LOCK['models']['tags']
     MODEL_RUNTIME=TOOL_LOCK['models']['runtime']
-    DEFAULT_MODEL_TAG=TOOL_LOCK['models']['default']
+    DEFAULT_MODEL_TAG=TOOL_LOCK['models'].get('default_macos',TOOL_LOCK['models']['default']) if sys.platform=='darwin' else TOOL_LOCK['models']['default']
     WORK=ROOT/TOOL_LOCK['layout']['model_dir']
     # The pinned llama-server location comes from the lock file, per platform.
     if sys.platform=='darwin':
@@ -80,7 +80,7 @@ def context_for(tag, context_tokens=None):
 def default_slots_for(tag):
     return min(PARALLEL_SLOTS,MODEL_RUNTIME[tag].get('max_slots',PARALLEL_SLOTS))
 def slot_context_for(tag, context_tokens=None, slots=None):
-    slots=slots or PARALLEL_SLOTS
+    slots=slots or default_slots_for(tag)
     return max(1,context_for(tag,context_tokens)//slots)
 def max_input_for(tag, context_tokens=None, slots=None):
     return min(REQUESTED_INPUT_LIMIT_TOKENS,max(1,slot_context_for(tag,context_tokens,slots)-REQUEST_MAX_OUTPUT_TOKENS-CONTEXT_HEADROOM_TOKENS))
@@ -429,7 +429,7 @@ def stop_orphaned_server():
     try: SERVER_STATE_FILE.unlink()
     except FileNotFoundError: pass
 def server_command(model,tag,context_tokens=None,slots=None):
-    slots=slots or PARALLEL_SLOTS
+    slots=slots or default_slots_for(tag)
     runtime=MODEL_RUNTIME[tag]
     kv_type=KV_CACHE_OVERRIDE or runtime['kv']
     ubatch_size=UBATCH_SIZE if UBATCH_OVERRIDE is not None else runtime['ubatch']
@@ -450,7 +450,9 @@ def server_command(model,tag,context_tokens=None,slots=None):
         '--samplers','penalties;top_k;temperature',
         '-t',str(THREADS),'-tb',str(THREADS),'--threads-http','4',
         # Polling reduces scheduler wake-up latency without changing model output.
-        '--poll','100','--poll-batch','1']
+        '--poll','100','--poll-batch','1',
+        # Speculative decoding (MTP draft head) when the model profile defines it.
+        *runtime.get('spec',[])]
 def acquire_server_start_lock(timeout=240):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
@@ -496,7 +498,7 @@ def start_server(model,tag,context_tokens=None,slots=None):
             proc=subprocess.Popen(server_command(model,tag,context_tokens,slots),cwd=SERVER.parent,env=env,stdout=lf,stderr=subprocess.STDOUT,text=True,creationflags=creation_flags)
             for _ in range(90):
                 if healthy():
-                    write_server_state(proc,model,tag,context_tokens or context_for(tag),slots or PARALLEL_SLOTS)
+                    write_server_state(proc,model,tag,context_tokens or context_for(tag),slots or default_slots_for(tag))
                     return proc,lf,True
                 if proc.poll() is not None:
                     break
@@ -660,7 +662,7 @@ def main():
                 if not server_owned:
                     print('[REPL] This REPL is attached to a shared server; context changes must be made from the server-owning REPL.'); continue
                 if requested_context in ('fast','default'):
-                    new_context=min(FAST_CONTEXT_TOKENS,MODEL_RUNTIME[current_tag]['context'])
+                    new_context=min(MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS),MODEL_RUNTIME[current_tag]['context'])
                 elif requested_context in ('max','full','native'):
                     new_context=min(MODEL_RUNTIME[current_tag]['context'],MODEL_NATIVE_CONTEXT_TOKENS)
                 elif requested_context.isdigit():

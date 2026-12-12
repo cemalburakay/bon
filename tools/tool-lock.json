@@ -262,7 +262,7 @@
     ]
   },
   "models": {
-    "default": "bon2.5:27b-5gb",
+    "default": "bon2.5:27b-5gb-mtp",
     "license": "Apache-2.0",
     "base_model": "Qwen/Qwen3.8-27B",
     "legal_files": [
@@ -327,11 +327,29 @@
             "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
           }
         ]
+      },
+      "bon2.5:27b-5gb-mtp": {
+        "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+        "revision": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
+        "file": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+        "size": 6232818944,
+        "sha256": "e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb9973865fc04ca431",
+        "label": "PTQ1_0 + MTP draft head (Bonsai 2.5, ~5.80 GiB, speculative decoding)",
+        "legal_files": [
+          {
+            "file": "LICENSE",
+            "sha256": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b"
+          },
+          {
+            "file": "NOTICE.txt",
+            "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
+          }
+        ]
       }
     },
     "runtime": {
       "bon2:27b-5gb": {
-        "kv": "f16",
+        "kv": "q8_0",
         "ubatch": 256,
         "context": 262144
       },
@@ -341,7 +359,7 @@
         "context": 262144
       },
       "bon2.5:27b-5gb": {
-        "kv": "f16",
+        "kv": "q8_0",
         "ubatch": 256,
         "context": 262144
       },
@@ -349,8 +367,26 @@
         "kv": "q4_0",
         "ubatch": 512,
         "context": 262144
+      },
+      "bon2.5:27b-5gb-mtp": {
+        "kv": "q8_0",
+        "ubatch": 256,
+        "context": 262144,
+        "fast_context": 16384,
+        "max_slots": 1,
+        "spec": [
+          "--spec-type",
+          "draft-mtp",
+          "--spec-draft-n-min",
+          "0",
+          "--spec-draft-n-max",
+          "2",
+          "--spec-draft-p-min",
+          "0"
+        ]
       }
-    }
+    },
+    "default_macos": "bon2.5:27b-5gb"
   },
   "macos": {
     "min_free_gib": 9,
