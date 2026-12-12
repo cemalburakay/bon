@@ -23,14 +23,16 @@ class BonTests(unittest.TestCase):
 
     def test_brand_default_and_model_tags(self):
         self.assertEqual(self.app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb-mtp")
-        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2:27b-5gb", "bon2:27b-7gb", "bon2.5:27b-5gb", "bon2.5:27b-5gb-mtp", "bon2.5:27b-7gb"})
+        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2.5:27b-5gb-mtp", "bon2.5:27b-5gb", "bon2.5:27b-7gb"})
         self.assertTrue((ROOT / ".instructions" / "bon-general-assistant.md").is_file())
         self.assertIn("Bon uygulamasında", self.app["load_instructions"]())
 
     def test_fast_context_budget(self):
-        self.assertEqual(self.app["context_for"]("bon2:27b-5gb"), 34_816)
-        self.assertEqual(self.app["slot_context_for"]("bon2:27b-5gb", slots=2), 17_408)
-        self.assertEqual(self.app["max_input_for"]("bon2:27b-5gb", slots=2), 13_312)
+        tag = self.app["DEFAULT_MODEL_TAG"]
+        self.assertEqual(self.app["context_for"](tag), 40_960)
+        self.assertEqual(self.app["slot_context_for"](tag), 40_960)
+        self.assertEqual(self.app["max_input_for"](tag), 32_768)  # 40,960 context - 8,192 output
+        self.assertEqual(self.app["slot_context_for"]("bon2.5:27b-5gb", slots=2), 20_480)
 
     def test_huggingface_caches_default_to_repo_and_allow_overrides(self):
         cache_keys = ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE")
@@ -68,13 +70,13 @@ class BonTests(unittest.TestCase):
             text=True,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        self.assertIn("Usage: bon [run <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb|bon2.5:27b-5gb-mtp> | pull <bon2:27b-5gb|bon2:27b-7gb|bon2.5:27b-5gb|bon2.5:27b-7gb|bon2.5:27b-5gb-mtp>]", result.stdout)
+        self.assertIn("Usage: bon [run <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb> | pull <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb>]", result.stdout)
 
     def test_run_command_selects_requested_model(self):
         parse = self.app["parse_cli_args"]
         self.assertEqual(parse([]), ("run", "bon2.5:27b-5gb-mtp"))
-        self.assertEqual(parse(["run", "BON2:27B-7GB"]), ("run", "bon2:27b-7gb"))
-        self.assertEqual(parse(["pull", "bon2:27b-7gb"]), ("pull", "bon2:27b-7gb"))
+        self.assertEqual(parse(["run", "BON2.5:27B-7GB"]), ("run", "bon2.5:27b-7gb"))
+        self.assertEqual(parse(["pull", "bon2.5:27b-7gb"]), ("pull", "bon2.5:27b-7gb"))
         with self.assertRaises(SystemExit):
             parse(["run"])
         with self.assertRaises(SystemExit):
@@ -104,17 +106,17 @@ class BonTests(unittest.TestCase):
         self.assertIsNotNone(parse({"function": {"name": "web_search", "arguments": "{}"}})[2])
 
     def test_server_binds_only_to_loopback(self):
-        command = [str(part) for part in self.app["server_command"]("model.gguf", "bon2:27b-5gb", slots=1)]
+        command = [str(part) for part in self.app["server_command"]("model.gguf", "bon2.5:27b-5gb", slots=1)]
         self.assertIn("127.0.0.1", command)
         self.assertIn("-ngl", command)
 
     def test_shared_server_model_must_match_requested_tag(self):
         ensure = self.app["ensure_shared_server_model"]
-        ensure("bon2:27b-7gb", "bon2:27b-7gb")
+        ensure("bon2.5:27b-7gb", "bon2.5:27b-7gb")
         with self.assertRaises(RuntimeError):
-            ensure("bon2:27b-5gb", "bon2:27b-7gb")
+            ensure("bon2.5:27b-5gb", "bon2.5:27b-7gb")
         with self.assertRaises(RuntimeError):
-            ensure(None, "bon2:27b-7gb")
+            ensure(None, "bon2.5:27b-7gb")
 
     def test_all_python_wheels_are_hash_pinned(self):
         packages = self.app["TOOL_LOCK"]["bootstrap_packages"] + self.app["TOOL_LOCK"]["python_packages"]
@@ -184,8 +186,7 @@ class BonTests(unittest.TestCase):
             root = Path(directory)
             overrides = {
                 "WORK": root,
-                "MODEL_SPECS": {"sample": {"repo": "publisher/model", "revision": "pinned-revision"}},
-                "TOOL_LOCK": {"models": {"legal_files": [{"file": "NOTICE.txt", "sha256": expected}]}},
+                "MODEL_SPECS": {"sample": {"repo": "publisher/model", "revision": "pinned-revision", "legal_files": [{"file": "NOTICE.txt", "sha256": expected}]}},
             }
             with patch.dict(ensure.__globals__, overrides), patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
                 ensure("sample")
@@ -314,20 +315,37 @@ class PortabilityTests(unittest.TestCase):
     def test_tuned_default_profile_for_8gb_gpus(self):
         models = self.lock["models"]
         self.assertEqual(models["default"], "bon2.5:27b-5gb-mtp")
-        self.assertEqual(models["default_macos"], "bon2.5:27b-5gb")
         profile = models["runtime"][models["default"]]
-        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q4_0", 256, 16384, 1))
+        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q4_0", 256, 40960, 1))
         self.assertEqual(profile["spec"][:2], ["--spec-type", "draft-mtp"])
-        for tag in ("bon2:27b-5gb", "bon2.5:27b-5gb"):
-            self.assertEqual(models["runtime"][tag]["kv"], "q8_0")  # f16 KV overflows 8 GiB VRAM
+        self.assertEqual(profile["spec_darwin"][profile["spec_darwin"].index("--spec-draft-n-max") + 1], "1")
+        for tag, runtime in models["runtime"].items():
+            self.assertEqual(runtime["kv"], "q4_0", tag)  # one KV type everywhere
+            self.assertIn(tag, models["tags"])
+            self.assertIn("legal_files", models["tags"][tag])
 
     def test_server_command_uses_speculative_profile(self):
         app = runpy.run_path(str(SOURCE))
-        cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"], slots=1)]
+        cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
         self.assertIn("draft-mtp", cmd)
         self.assertEqual(cmd[cmd.index("-ctk") + 1], "q4_0")
-        self.assertEqual(cmd[cmd.index("-c") + 1], "16384")
-        self.assertEqual(app["default_slots_for"](app["DEFAULT_MODEL_TAG"]), 1)
+        self.assertEqual(cmd[cmd.index("-ctv") + 1], "q4_0")
+        self.assertEqual(cmd[cmd.index("-c") + 1], "40960")
+        self.assertEqual(cmd[cmd.index("-np") + 1], "1")
+        self.assertEqual(cmd[cmd.index("-n") + 1], "8192")
+
+    def test_server_is_warmed_up_after_start(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        start = text.index("def start_server(")
+        self.assertLess(text.index("warm_up_server()", start), text.index("write_server_state(proc", start))
+
+    def test_full_offload_and_flash_attention_flags(self):
+        app = runpy.run_path(str(SOURCE))
+        cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
+        self.assertEqual(cmd[cmd.index("-ngl") + 1], "99")
+        self.assertEqual(cmd[cmd.index("-fa") + 1], "on")
+        self.assertIn("-kvo", cmd)
+        self.assertEqual(cmd[cmd.index("-ub") + 1], "256")
 
     def test_mtp_tag_pins_a_verified_file(self):
         tag = self.lock["models"]["tags"]["bon2.5:27b-5gb-mtp"]
@@ -335,7 +353,11 @@ class PortabilityTests(unittest.TestCase):
         self.assertEqual(tag["size"], 6232818944)
         self.assertRegex(tag["sha256"], r"^[0-9a-f]{64}$")
 
-    def test_macos_default_is_the_plain_model(self):
+    def test_macos_uses_same_model_and_metal_draft_settings(self):
         with patch.object(sys, "platform", "darwin"):
             app = runpy.run_path(str(SOURCE))
-        self.assertEqual(app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb")
+            cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
+        self.assertEqual(app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb-mtp")
+        self.assertEqual(cmd[cmd.index("--spec-draft-n-max") + 1], "1")
+        self.assertEqual(cmd[cmd.index("-ctk") + 1], "q4_0")
+        self.assertEqual(cmd[cmd.index("-c") + 1], "40960")
