@@ -4,35 +4,19 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 
 ## Unreleased
 
-### Added
+### Platforms
 
-- Hardware-tuned default for 8 GiB NVIDIA GPUs: `bon2.5:27b-5gb-mtp` (MTP speculative decoding), q4_0 KV cache (7,183 MiB VRAM, perplexity +0.2% vs f16), 16k single-slot profile. On an RTX 4060 Laptop GPU this raised decode from 24 to about 51 tok/s and cut time-to-first-token for a 2.4k-token prompt from 56.7 s to 3.5 s; f16 KV overflowed VRAM. See `BENCHMARKS.md`. macOS keeps `bon2.5:27b-5gb`.
-- Windows runtime moved to CUDA 13.3 (driver 580+), Prism llama.cpp b12368, Python 3.15.3 and the latest pinned packages (huggingface_hub 2.7.0, pip 26.3.1, virtualenv 21.17.4 and others) on Windows and macOS; `scripts/verify-macos-pins.py` statically proves the Apple M-series (arm64) pins.
-- Self-contained macOS support (Apple Silicon and Intel): `setup-repo-mac.sh` and the `bon` launcher install portable Python 3.12.10, hash-pinned wheels and the pinned Prism llama.cpp build into the repository, all pinned in `tools/tool-lock.json`. The Windows setup script is now `setup-repo-win.cmd`.
-- Ternary-Bonsai 2.5 model tags (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`); the default is now `bon2.5:27b-5gb` (smallest, fastest Bonsai 2.5 pack; Bonsai 2 tags remain available).
-- Verified portable Visual C++ runtime DLLs and WiX extraction, removing an implicit dependency on a system-wide C++ runtime.
-- Portable Windows setup using pinned Python 3.12.10 embedded, an isolated `.venv`, and pinned inference/runtime downloads.
-- Local CLI chat with `bon2:27b-5gb` as the default model and optional on-demand `bon2:27b-7gb` downloads.
-- `bon run <model>` to start the REPL directly with a chosen model, downloading it if needed.
-- SHA-256 verification for pinned Windows Python wheels and both model files.
-- Model-selected `web_search` tool calls, explicit `/search` and `/web` commands, and source links.
-- One-shot-by-default session behavior, opt-in history, configurable context and slot count, and deterministic sampling settings.
-- GitHub community, security, contribution, citation, privacy, setup, user, and third-party licensing documentation.
-- A REUSE/SPDX file-level licensing manifest for Bon-authored materials, separate from external component terms.
+- One configuration on Windows (NVIDIA, CUDA 13.3) and macOS (Apple Silicon and Intel): the same default model, the same q4_0 KV cache, the same 40,960-token context and the same server settings. Only the speculative-draft length follows the vendor's Metal measurement on macOS.
+- Self-contained setup on both platforms: `setup-repo-win.cmd` and `setup-repo-mac.sh` download SHA-256 verified Python 3.15.3, hash-pinned packages, the pinned Prism llama.cpp b12368 runtime and the model into the repository folder. Nothing is installed system-wide and no system Python is used.
+- `scripts/verify-macos-pins.py` statically proves the macOS pins (hashes, Mach-O architectures, wheel tags) without a Mac.
 
-### Changed
+### Models and performance
 
-- Prepared public source publication at `https://github.com/cemalburakay/bon`, retaining Git history and using `dev` as the default development branch; added clone/citation links.
-- Made setup fully unattended with a printed upstream terms notice; moved default Hugging Face/Xet and virtualenv caches into `tools/.downloads/` and disabled pip bytecode compilation.
-- Audited reachable Git history and pinned license records; corrected embedded Python and CodeQL license scope, preserved model/runtime notices, and replaced automatic MIT glob coverage with an explicit file list.
-- Standardized the product name, launch command, Python entrypoint, model tags, and instruction filenames as `Bon`/`bon`.
-- Replaced the former shorthand model tags with `bon2:27b-5gb` and `bon2:27b-7gb` across the CLI and documentation.
-- Moved all model downloads under the Git-ignored `.models/` directory.
+- Default model `bon2.5:27b-5gb-mtp` (Ternary-Bonsai 2.5 27B PTQ1_0 with an MTP draft head, speculative decoding). Optional: `bon2.5:27b-5gb`, `bon2.5:27b-7gb`.
+- q4_0 KV cache everywhere, 40,960-token context (32,768 input + 8,192 output), one slot, ubatch 256, flash attention and full GPU offload, and a warm-up request after every server start (a cold first large prompt crashed llama-server above 32,768 tokens). On an RTX 4060 Laptop GPU (8 GiB) this gives about 50 tok/s decode and 3.5 s time-to-first-token for a 2.4k-token prompt, against 24 tok/s and 56.7 s before tuning. See [BENCHMARKS.md](BENCHMARKS.md).
 
-### Known limitations
+### Application
 
-- Windows x64 is the supported setup path; other operating systems are not tested by the installer.
-- macOS support is experimental and has not been tested on Windows. DuckDuckGo may block automated web search with a bot-verification page; Bon now reports this instead of returning empty results.
-- The default context is deliberately smaller than the model-native maximum to reduce startup and VRAM pressure.
-- Web search depends on DuckDuckGo's public web endpoint and may stop working if that service changes.
-- Quality, speed, GPU fit, and answer determinism vary by hardware and runtime.
+- Local CLI chat with model-selected web search, per-model runtime profiles in `tools/tool-lock.json`, and optional on-demand model downloads.
+- Portable Windows runtime: embedded Python, isolated `.venv`, portable Visual C++ DLLs extracted with WiX, and a dependency-free zip extractor.
+- Pinned `.instructions/` prompt files, MIT licensing with REUSE metadata, third-party notices, and a GitHub CI workflow.

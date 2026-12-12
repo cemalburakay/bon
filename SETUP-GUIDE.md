@@ -25,7 +25,7 @@ Plan for at least 9 GiB free on the repository drive for the minimum setup. The 
 3. Setup prints the component terms notice and completes without questions or acceptance switches. Review the following terms section **before** running it; there is no interactive cancellation checkpoint.
 4. Setup may add the repository directory to the current user's PATH. Open a new terminal, then run `bon`. To avoid PATH registration, use `.\setup-repo-win.cmd -SkipPathRegistration`.
 
-The install is idempotent for the pinned versions: a later run verifies installed components and repairs missing files. It does not download `bon2:27b-7gb` unless requested.
+The install is idempotent for the pinned versions: a later run verifies installed components and repairs missing files. It does not download optional models unless requested.
 
 ## Unattended installation and terms
 
@@ -43,20 +43,19 @@ In a fresh clone, run the same `setup-repo-win.cmd`; no downloaded directory sho
 
 Setup and Bon default to repository-local download, virtualenv, and Hugging Face/Xet caches under `tools/.downloads/`. Explicit `HF_HOME`, `HF_HUB_CACHE`, or `HF_XET_CACHE` environment overrides remain supported. Python runs with bytecode writes disabled, and pip installs with `--no-compile`. A rebuild still depends on upstream download availability, the OS prerequisites, and compatible hardware; testing a source-only checkout does not certify all new PCs.
 
-See the [source-only rebuild and GPU smoke report](CLEAN-INSTALL-REPORT.md) for the tested procedure, results, and limits.
 
 ## Optional model
 
 After setup, fetch the larger variant when desired:
 
 ```powershell
-bon pull bon2:27b-7gb
+bon pull bon2.5:27b-7gb
 ```
 
 Alternatively, start the REPL with that model in one step:
 
 ```powershell
-bon run bon2:27b-7gb
+bon run bon2.5:27b-7gb
 ```
 
 If it is not installed, `run` downloads the pinned model before starting the REPL.
@@ -64,7 +63,7 @@ If it is not installed, `run` downloads the pinned model before starting the REP
 Or from inside the REPL:
 
 ```text
-/pull bon2:27b-7gb
+/pull bon2.5:27b-7gb
 ```
 
 The model file is saved to `.models/`, which is excluded from Git. Bon checks its pinned SHA-256 the first time it is used; later launches skip a full re-hash while file size and modification time are unchanged. Allow extra disk space and expect increased VRAM pressure.

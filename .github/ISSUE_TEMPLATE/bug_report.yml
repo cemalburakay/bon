@@ -33,8 +33,9 @@ body:
     attributes:
       label: Model tag
       options:
-        - "bon2:27b-5gb"
-        - "bon2:27b-7gb"
+        - "bon2.5:27b-5gb-mtp"
+        - "bon2.5:27b-5gb"
+        - "bon2.5:27b-7gb"
         - Setup only
         - Other
     validations:

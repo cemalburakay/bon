@@ -8,7 +8,7 @@ After setup, open a terminal and run:
 bon
 ```
 
-The first run loads `bon2.5:27b-5gb-mtp` (`bon2.5:27b-5gb` on macOS). A new prompt begins at `>>>`. Type a question and press Enter. Use `/exit` or Ctrl+C to leave.
+The first run loads `bon2.5:27b-5gb-mtp`. A new prompt begins at `>>>`. Type a question and press Enter. Use `/exit` or Ctrl+C to leave.
 
 Show command-line help without starting the model:
 
@@ -24,13 +24,13 @@ Bon is not a good fit for a multi-user production service, regulated or high-sta
 
 ## Models
 
-- `bon2.5:27b-5gb-mtp` is the Windows default and is installed by setup; macOS installs `bon2.5:27b-5gb`.
-- `bon2:27b-7gb` is optional and downloads only when requested.
-- `bon run bon2:27b-7gb` starts the REPL directly with that model, downloading it first if it is not installed.
-- `bon run bon2:27b-5gb` explicitly starts the REPL with the default model.
-- `bon pull bon2:27b-7gb` downloads the optional model from the command line.
-- `/pull bon2:27b-7gb` downloads it inside the REPL.
-- `/model` shows the active model; `/model bon2:27b-7gb` switches to it after it is installed.
+- `bon2.5:27b-5gb-mtp` is the default on Windows and macOS and is installed by setup.
+- `bon2.5:27b-5gb` and `bon2.5:27b-7gb` are optional and download only when requested.
+- `bon run bon2.5:27b-7gb` starts the REPL directly with that model, downloading it first if it is not installed.
+- `bon run bon2.5:27b-5gb-mtp` explicitly starts the REPL with the default model.
+- `bon pull bon2.5:27b-7gb` downloads an optional model from the command line.
+- `/pull bon2.5:27b-7gb` downloads it inside the REPL.
+- `/model` shows the active model; `/model bon2.5:27b-7gb` switches to it after it is installed.
 
 Each shared local server runs one model tag. If another Bon REPL still owns a server for a different model, `bon run` fails with a clear mismatch instead of silently claiming the wrong model is active. Exit the other REPLs before starting a different tag.
 
@@ -51,9 +51,9 @@ Search snippets are external, untrusted text. Verify important claims at their s
 ## Context, output, and concurrency
 
 - `/context` displays the active context. `/context fast` returns to the responsive default; `/context max` requests the model's native maximum; `/context 12000` requests a specific total size.
-- The model-native limit is 262,144 tokens, but actual usable input depends on slot count and the output allowance. The plain models use 34,816 total context split over two slots, or 17,408 per slot; in the default profile the input ceiling is 13,312 tokens and the output ceiling is 4,096.
+- The model-native limit is 262,144 tokens, but actual usable input depends on slot count and the output allowance. The default profile is 40,960 tokens in one slot: up to 32,768 input tokens and an 8,192-token output ceiling. The optional plain `bon2.5:27b-5gb` can run two slots (`/slot 2`), which splits the context.
 - `/slot 1` reduces concurrency to one slot; `/slot 2` requests two. More slots divide the total context and can increase VRAM pressure.
-- Eight GiB VRAM is nearly full while the default model runs on the tested RTX 4060 Laptop GPU. Larger contexts, `bon2:27b-7gb`, other GPU use, or different hardware can fail to fit.
+- Eight GiB VRAM is nearly full while the default model runs on the tested RTX 4060 Laptop GPU. Larger contexts, `bon2.5:27b-7gb`, other GPU use, or different hardware can fail to fit.
 
 The server uses temperature zero, top-k one, and a fixed seed. These settings improve repeatability but cannot promise bit-identical output on all hardware and runtime combinations.
 
@@ -66,8 +66,8 @@ Bon reads optional `BON_`-prefixed environment variables for advanced tuning. Co
 | `BON_PORT` | Local server port (default 8080) |
 | `BON_CONTEXT_MODE` | `fast` (default) or `max` |
 | `BON_SERVER_CONTEXT_TOKENS` | Explicit context override, capped by model support |
-| `BON_PARALLEL_SLOTS` | Default slot count |
-| `BON_MAX_OUTPUT_TOKENS` | Output limit, at most 4,096 |
+| `BON_PARALLEL_SLOTS` | Default slot count (default 1; the MTP default model supports one) |
+| `BON_MAX_OUTPUT_TOKENS` | Output limit, at most 8,192 |
 | `BON_KV_CACHE_TYPE` | Override the model's KV cache type |
 | `BON_FLASH_ATTN` | Flash-attention runtime setting |
 | `BON_THREADS`, `BON_BATCH_SIZE`, `BON_UBATCH_SIZE` | CPU and batch tuning |

@@ -2,7 +2,7 @@
 
 Source repository: [cemalburakay/bon](https://github.com/cemalburakay/bon). The default development branch is `dev`.
 
-Bon is a Windows-first command-line assistant for running a language model on your own computer. It wraps a pinned PrismML llama.cpp build, downloads the default Ternary-Bonsai 2 model into an ignored local directory, and gives you a small REPL with optional model-selected web search.
+Bon is a command-line assistant for Windows (NVIDIA CUDA 13) and macOS (Apple Silicon and Intel) for running a language model on your own computer. It wraps a pinned PrismML llama.cpp build, downloads the default Ternary-Bonsai 2.5 model into an ignored local directory, and gives you a small REPL with optional model-selected web search.
 
 Bon is an independent community application. It is not made, endorsed, or supported by Prism ML, Hugging Face, Qwen, NVIDIA, DuckDuckGo, or the llama.cpp maintainers. “Ternary-Bonsai” and the model names below identify upstream components; they are not Bon products.
 
@@ -29,7 +29,7 @@ Requirements: 64-bit Windows 11 (`setup-repo-win.cmd`) or macOS 12+ on Apple Sil
 3. Open a new terminal if setup added the repository directory to your user PATH.
 4. Run `bon` (or `bon.cmd` from this directory). To choose a model explicitly, use `bon run bon2.5:27b-5gb-mtp` or `bon run bon2.5:27b-7gb`.
 
-The default `bon2.5:27b-5gb-mtp` GGUF (Bonsai 2.5 with a multi-token-prediction draft head) is about 6.23 GB on Windows; macOS defaults to the plain `bon2.5:27b-5gb` (5.99 GB) and is downloaded from Hugging Face during setup. Every other tag (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`, `bon2:27b-5gb`, `bon2:27b-7gb`) is not downloaded automatically; `bon pull <tag>` or `bon run <tag>` downloads it on first use. Details are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
+The default `bon2.5:27b-5gb-mtp` GGUF (Bonsai 2.5 with a multi-token-prediction draft head, about 6.23 GB) is downloaded from Hugging Face during setup on every platform. The other tags (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`) are not downloaded automatically; `bon pull <tag>` or `bon run <tag>` downloads one on first use. Details are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 
 To get the tracked source:
 
@@ -56,9 +56,9 @@ The public repository contains source, scripts, and documentation, not downloade
 ## What Bon does at runtime
 
 - Runs the model server on `127.0.0.1`; normal inference is local after model and runtime downloads.
-- Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a tuned 16,384-token single-slot profile for 8 GiB GPUs (the plain models use 34,816 tokens over two slots), q4_0 KV cache (q8_0 on the plain models), and history off. Measurements and the full tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
+- Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a 40,960-token single-slot context (32,768 input + 8,192 output) sized for 8 GiB GPUs, a q4_0 KV cache on every platform, and history off. Measurements and the tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
-- Offers optional `bon2:27b-7gb` installation and model switching.
+- Offers optional model installation and switching (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`).
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
 - Keeps downloaded models in `.models/`; tools and Python packages live under ignored `tools/` and `.venv/`. Download and environment caches default to `tools/.downloads/`. None of those large runtime assets belong in Git.
 
@@ -68,32 +68,30 @@ Bon does not intentionally collect telemetry. Hugging Face receives download req
 
 | Bon tag | Upstream file | Approx. size | Notes |
 | --- | --- | ---: | --- |
-| `bon2.5:27b-5gb-mtp` (default on Windows) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q4_0 KV, 16k context, 1 slot |
-| `bon2.5:27b-5gb` (default on macOS) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; q8_0 KV profile |
-| `bon2:27b-7gb` (optional) | `Ternary-Bonsai-2-27B-PQ2_0.gguf` | 7.21 GB | PQ2_0, 2.13 bpw; q4_0 KV profile; greater VRAM pressure |
+| `bon2.5:27b-5gb-mtp` (default) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q4_0 KV, 40,960-token context, 1 slot |
+| `bon2.5:27b-5gb` (optional) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; q4_0 KV, same context, up to 2 slots |
+| `bon2.5:27b-7gb` (optional) | `Ternary-Bonsai-2.5-27B-PQ2_0.gguf` | 7.25 GB | PQ2_0; q4_0 KV, 16,384-token context; greater VRAM pressure, not benchmarked |
 
-These files are from the pinned [Prism ML model repository](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/tree/6ed5e12bf84b7a63069882c91dd9e9218647d17b). Its model card identifies Apache-2.0 and names [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) as the base model. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): Bon's MIT license does not relicense these model weights, NVIDIA libraries, or downloaded tools.
+These files are from the pinned [Prism ML model repository](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/tree/28a7093cc25bc151cc2b284c5570f12ce343fdcf). Its model card identifies Apache-2.0 and names [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) as the base model. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): Bon's MIT license does not relicense these model weights, NVIDIA libraries, or downloaded tools.
 
 ## Technical profile
 
-The model-native context is 262,144 tokens, but that is not the default allocation and is not a promise that a given GPU can fit it. The normal profile allocates 34,816 total tokens across two slots (17,408 per slot); output is capped at 4,096 tokens, leaving up to 13,312 input tokens per slot in that profile. `/context max` requests the model-native profile and may fail or be much slower depending on GPU memory. Hardware, drivers, server build, parallel load, and prompt length affect real performance.
+The model-native context is 262,144 tokens, but that is not the default allocation and is not a promise that a given GPU can fit it. The default profile allocates 40,960 tokens in one slot; output is capped at 8,192 tokens, leaving up to 32,768 input tokens. That is the largest context measured to fit an 8 GiB RTX 4060 without spilling out of VRAM (see BENCHMARKS.md). `/context max` requests the model-native profile and may fail or be much slower depending on GPU memory. Hardware, drivers, server build, parallel load, and prompt length affect real performance.
 
 Sampling settings use temperature `0`, top-k `1`, and a fixed seed. This is deterministic configuration, not a guarantee of bit-identical output across different hardware, drivers, runtime builds, or concurrent workloads.
 
 ## Guides and project policies
 
 - [Setup guide](SETUP-GUIDE.md)
-- [Source-only rebuild and GPU smoke evidence](CLEAN-INSTALL-REPORT.md)
+- [Benchmarks and tuning matrix](BENCHMARKS.md)
 - [User guide](USER-GUIDE.md)
 - [Privacy and data flow](PRIVACY.md)
 - [Changelog](CHANGELOG.md)
-- [Draft release notes](RELEASE-NOTES.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Community code of conduct](CODE_OF_CONDUCT.md)
 - [Publishing checklist](PUBLISHING-CHECKLIST.md)
-- [GitHub publication execution log](PUBLISHING-REPORT.md)
 - [Licensing review and remaining rights questions](LEGAL-REVIEW.md)
 
 The current CLI loads `.instructions/bon-general-assistant.md`. The additional math and English-tutor instruction files are retained as prompt templates; this build does not expose a command to switch between them.
