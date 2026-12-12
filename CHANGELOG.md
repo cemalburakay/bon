@@ -6,7 +6,8 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 
 ### Added
 
-- Experimental macOS (Apple Silicon) launcher (`bon`) and setup script (`setup-mac.sh`) that use the pinned Prism llama.cpp macOS arm64 build.
+- Windows runtime moved to CUDA 13.3 (driver 580+), Prism llama.cpp b12368, Python 3.15.3 and the latest pinned packages (huggingface_hub 2.7.0, pip 26.3.1, virtualenv 21.17.4 and others) on Windows and macOS; `scripts/verify-macos-pins.py` statically proves the Apple M-series (arm64) pins.
+- Self-contained macOS support (Apple Silicon and Intel): `setup-repo-mac.sh` and the `bon` launcher install portable Python 3.12.10, hash-pinned wheels and the pinned Prism llama.cpp build into the repository, all pinned in `tools/tool-lock.json`. The Windows setup script is now `setup-repo-win.cmd`.
 - Ternary-Bonsai 2.5 model tags (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`); the default is now `bon2.5:27b-5gb` (smallest, fastest Bonsai 2.5 pack; Bonsai 2 tags remain available).
 - Verified portable Visual C++ runtime DLLs and WiX extraction, removing an implicit dependency on a system-wide C++ runtime.
 - Portable Windows setup using pinned Python 3.12.10 embedded, an isolated `.venv`, and pinned inference/runtime downloads.

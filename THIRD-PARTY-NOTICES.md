@@ -6,7 +6,7 @@ Bon downloads and uses third-party software and model files. The table below rec
 
 | Component | Version/source | License or terms | Attribution/source |
 | --- | --- | --- | --- |
-| CPython embedded distribution | 3.12.10, Windows x64 | PSF-2.0 for Python, plus historical and bundled-component terms | The archive's `LICENSE.txt`, [Python license history](https://docs.python.org/3.12/license.html), [official release](https://www.python.org/downloads/release/python-31210/) |
+| CPython embedded distribution | 3.15.3, Windows x64 | PSF-2.0 for Python, plus historical and bundled-component terms | The archive's `LICENSE.txt`, [Python license history](https://docs.python.org/3.15/license.html), [official release](https://www.python.org/downloads/release/python-3153/) |
 | OpenSSL in embedded Python | `libssl-3.dll`, `libcrypto-3.dll` | Apache-2.0, as supplied in the archive's notices | `tools/python/LICENSE.txt`; [OpenSSL licenses](https://openssl-library.org/source/license/) |
 | libffi in embedded Python | `libffi-8.dll` | MIT-style notice supplied with the archive | `tools/python/LICENSE.txt` |
 | Microsoft runtime code in embedded Python | Includes `vcruntime140.dll`, `vcruntime140_1.dll` and linked distributable code | Microsoft redistributable conditions; not PSF or MIT | The Windows binary conditions in `tools/python/LICENSE.txt` |
@@ -19,7 +19,7 @@ Bon downloads and uses third-party software and model files. The table below rec
 | BoringSSL, credited by the pinned Windows runtime | As listed by `llama.exe licenses` | Apache-2.0 | [BoringSSL license](https://boringssl.googlesource.com/boringssl/+/refs/heads/main/LICENSE) |
 | Go support code, credited by the pinned runtime | As listed by `llama.exe licenses` | BSD-style license | [Go license](https://go.dev/LICENSE) |
 | nlohmann/json header (`jsonhpp`) | As listed by `llama.exe licenses` | MIT | [nlohmann/json](https://github.com/nlohmann/json) |
-| NVIDIA CUDA runtime libraries in the Prism CUDA archive | CUDA 12.4 (`cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`) | NVIDIA CUDA EULA; separate from MIT | [CUDA 12.4 EULA](https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html) |
+| NVIDIA CUDA runtime libraries in the Prism CUDA archive | CUDA 13.3 (`cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`) | NVIDIA CUDA EULA; separate from MIT | [CUDA 13.3 EULA](https://docs.nvidia.com/cuda/archive/13.3.0/eula/index.html) |
 | Ternary-Bonsai 2 27B GGUF | Prism ML repo, pinned revision `6ed5e12bf84b7a63069882c91dd9e9218647d17b` | Apache-2.0 in the pinned `LICENSE`; attribution in `NOTICE.txt` | [License](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/6ed5e12bf84b7a63069882c91dd9e9218647d17b/LICENSE), [notice](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/6ed5e12bf84b7a63069882c91dd9e9218647d17b/NOTICE.txt), [model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/tree/6ed5e12bf84b7a63069882c91dd9e9218647d17b) |
 | Qwen3.8-27B base model identified by the Bonsai card | Upstream base model (Bon does not download it) | Apache-2.0 as declared by the upstream model card | [Qwen model card and files](https://huggingface.co/Qwen/Qwen3.8-27B) |
 
@@ -59,7 +59,7 @@ License identifiers below describe the primary declarations of the exact pinned 
 | typing-extensions | 4.16.0 | PSF-2.0 | [python/typing_extensions](https://github.com/python/typing_extensions) |
 | virtualenv | 21.14.5 | MIT | [pypa/virtualenv](https://github.com/pypa/virtualenv) |
 
-The Windows x64 / CPython 3.12 bootstrap and application wheels are pinned by filename and SHA-256 in `tools/tool-lock.json`. Setup checks the requested wheel against the versioned PyPI metadata, verifies its downloaded bytes, and installs the local wheel with package-index access disabled. The two model files are pinned by Hugging Face revision, expected size, and LFS SHA-256; Bon verifies the digest on first use and reuses a local integrity marker while the file's size and modification time remain unchanged. Review transitive/native package notices and upstream releases before relying on this inventory as a full SBOM.
+The Windows x64 / CPython 3.15 bootstrap and application wheels are pinned by filename and SHA-256 in `tools/tool-lock.json`. Setup checks the requested wheel against the versioned PyPI metadata, verifies its downloaded bytes, and installs the local wheel with package-index access disabled. The two model files are pinned by Hugging Face revision, expected size, and LFS SHA-256; Bon verifies the digest on first use and reuses a local integrity marker while the file's size and modification time remain unchanged. Review transitive/native package notices and upstream releases before relying on this inventory as a full SBOM.
 
 The pinned Windows Prism release's `llama.exe licenses` command lists llama.cpp, cpp-httplib, BoringSSL, Go support code, and jsonhpp. Setup saves its complete output as `tools/prism-cuda/THIRD-PARTY-LICENSES.txt`. Re-inspect it and the source notices on runtime updates. The separate CUDA archive has NVIDIA terms not reported by that command.
 

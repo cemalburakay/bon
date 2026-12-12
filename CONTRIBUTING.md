@@ -10,7 +10,7 @@ Thanks for considering a contribution. Keep changes focused, explain the user pr
 
 ## Development checks
 
-The runtime setup provisions Python 3.12.10 under `tools/python/` and `.venv/`. The app dependencies are pinned in `tools/tool-lock.json`. Do not add an unpinned runtime `pip install` or a second conflicting dependency lock without explaining the maintenance tradeoff.
+The runtime setup provisions Python 3.15.3 under `tools/python/` and `.venv/`. The app dependencies are pinned in `tools/tool-lock.json`. Do not add an unpinned runtime `pip install` or a second conflicting dependency lock without explaining the maintenance tradeoff.
 
 Run the model-free tests from the repository root:
 

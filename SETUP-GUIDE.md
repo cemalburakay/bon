@@ -2,11 +2,11 @@
 
 ## Supported setup
 
-The installer targets 64-bit Windows 11. It downloads an embedded CPython 3.12.10 runtime, builds a copied repo-local `.venv`, installs pinned Python packages, downloads the pinned Prism llama.cpp CUDA runtime, and installs the default `bon2:27b-5gb` model under `.models/`. It extracts pinned Microsoft Visual C++ DLLs with a portable WiX tool and places them beside the inference executables. It does not run Microsoft's global installer, require system Python, or require administrator access. Windows' built-in PowerShell/.NET and cabinet expansion tools, a compatible NVIDIA driver, and network access remain prerequisites; setup does not install the GPU driver.
+The installer targets 64-bit Windows 11. It downloads an embedded CPython 3.15.3 runtime, builds a copied repo-local `.venv`, installs pinned Python packages, downloads the pinned Prism llama.cpp CUDA 13.3 runtime, and installs the default `bon2.5:27b-5gb` model under `.models/`. It extracts pinned Microsoft Visual C++ DLLs with a portable WiX tool and places them beside the inference executables. It does not run Microsoft's global installer, require system Python, or require administrator access. Windows' built-in PowerShell/.NET and cabinet expansion tools, a compatible NVIDIA driver, and network access remain prerequisites; setup does not install the GPU driver.
 
-Python 3.12.10 is pinned because it has the Windows embedded distribution this portable setup uses. It is not the latest security maintenance release of Python 3.12: [Python 3.12.15](https://www.python.org/downloads/release/python-31215/) is newer and source-only, while 3.12.10 was the final 3.12 release with binary installers. Review this pin before publishing or deploying Bon; do not describe it as the latest Python security release.
+Python 3.15.3 is the newest release with a Windows embedded distribution this portable setup uses; macOS uses the matching python-build-standalone build. The CUDA 13.3 runtime needs an NVIDIA driver of version 580 or newer; setup warns when the installed driver is older.
 
-Plan for at least 9 GiB free on the repository drive for the minimum setup. The default GGUF is 5,946,648,928 bytes (about 5.54 GiB / 5.95 GB). The optional `bon2:27b-7gb` GGUF is about 7.21 GB more. Keep extra headroom for Python, CUDA runtime files, downloads, and temporary files. An NVIDIA GPU with 8 GiB VRAM is the tested target; do not assume every GPU can hold every context profile.
+Plan for at least 9 GiB free on the repository drive for the minimum setup. The default GGUF is 5,993,834,848 bytes (about 5.58 GiB / 5.99 GB). Other model tags are optional downloads (the 7gb variants are about 7.2 GB). Keep extra headroom for Python, CUDA runtime files, downloads, and temporary files. An NVIDIA GPU with 8 GiB VRAM is the tested target; do not assume every GPU can hold every context profile.
 
 ## Install
 
@@ -19,11 +19,11 @@ Plan for at least 9 GiB free on the repository drive for the minimum setup. The 
 2. In Windows Terminal or PowerShell, change to the repository root and run:
 
    ```powershell
-   .\setup-repo.cmd
+   .\setup-repo-win.cmd
    ```
 
 3. Setup prints the component terms notice and completes without questions or acceptance switches. Review the following terms section **before** running it; there is no interactive cancellation checkpoint.
-4. Setup may add the repository directory to the current user's PATH. Open a new terminal, then run `bon`. To avoid PATH registration, use `.\setup-repo.cmd -SkipPathRegistration`.
+4. Setup may add the repository directory to the current user's PATH. Open a new terminal, then run `bon`. To avoid PATH registration, use `.\setup-repo-win.cmd -SkipPathRegistration`.
 
 The install is idempotent for the pinned versions: a later run verifies installed components and repairs missing files. It does not download `bon2:27b-7gb` unless requested.
 
@@ -32,14 +32,14 @@ The install is idempotent for the pinned versions: a later run verifies installe
 By running this unattended installer, the installing operator acknowledges and accepts the applicable upstream terms. Do not run it if you do not accept them. The maintainer requested this non-interactive behavior; it is not a statement that the maintainer can consent on behalf of future users. Setup prints the notice on every run and never asks for `ACCEPT` or another response. It does not create a durable individual consent record, waive obligations, or certify redistribution rights.
 
 - Bon original source: [MIT](LICENSE).
-- NVIDIA CUDA 12.4 libraries: [NVIDIA EULA](https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html).
+- NVIDIA CUDA 13.3 libraries: [NVIDIA EULA](https://docs.nvidia.com/cuda/archive/13.3.0/eula/index.html).
 - Microsoft Visual C++ runtime 14.51.36247.0: [Microsoft runtime terms](https://aka.ms/VCRedistLicense) and [redistribution guidance](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170). App-local DLLs are not managed by the system-wide runtime updater; rerun/update Bon's pins when vendor security updates require it.
 - WiX 3.14.1 portable extraction tool: [Microsoft Reciprocal License (MS-RL)](https://github.com/wixtoolset/wix3/blob/wix3141rtm/LICENSE.TXT). This archived tool is used only to extract the verified runtime package; it is not modified or bundled in the source release.
 - Python, Python packages, and Bonsai models: their original license/notice files and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) apply. Bonsai's pinned license is Apache-2.0.
 
 ## Source-only rebuild
 
-In a fresh clone, run the same `setup-repo.cmd`; no downloaded directory should be copied from another installation. For an existing checkout, inspect `git clean -ndX` before deliberately removing generated files with `git clean -fdX`. This **permanently deletes all ignored data**, including models, environments, caches, logs, and any user files placed in ignored paths; back up anything needed first. Do not use lowercase `-x`, which would also delete non-ignored untracked source files. The tracked `tools/tool-lock.json` and `.git` remain intact.
+In a fresh clone, run the same `setup-repo-win.cmd`; no downloaded directory should be copied from another installation. For an existing checkout, inspect `git clean -ndX` before deliberately removing generated files with `git clean -fdX`. This **permanently deletes all ignored data**, including models, environments, caches, logs, and any user files placed in ignored paths; back up anything needed first. Do not use lowercase `-x`, which would also delete non-ignored untracked source files. The tracked `tools/tool-lock.json` and `.git` remain intact.
 
 Setup and Bon default to repository-local download, virtualenv, and Hugging Face/Xet caches under `tools/.downloads/`. Explicit `HF_HOME`, `HF_HUB_CACHE`, or `HF_XET_CACHE` environment overrides remain supported. Python runs with bytecode writes disabled, and pip installs with `--no-compile`. A rebuild still depends on upstream download availability, the OS prerequisites, and compatible hardware; testing a source-only checkout does not certify all new PCs.
 
@@ -78,7 +78,11 @@ WiX's original `LICENSE.TXT` remains under `tools/wix/`. Microsoft's original pa
 | Path | Purpose | Git status |
 | --- | --- | --- |
 | `bon.cmd` | Bon launcher | Tracked |
-| `setup-repo.cmd` | Setup launcher | Tracked |
+| `setup-repo-win.cmd` | Windows setup launcher | Tracked |
+| `setup-repo-mac.sh` | macOS setup script | Tracked |
+| `bon` | macOS launcher | Tracked |
+| `tools/requirements-macos-*.txt` | Hash-pinned macOS wheels | Tracked |
+| `tools/python-macos/`, `tools/prism-macos/` | macOS portable Python and runtime | Ignored |
 | `scripts/bon.py` | Application entrypoint | Tracked |
 | `scripts/setup-repo.ps1` | Installer implementation | Tracked |
 | `.instructions/` | Prompt/instruction documents | Tracked |
@@ -91,19 +95,21 @@ WiX's original `LICENSE.TXT` remains under `tools/wix/`. Microsoft's original pa
 | `.models/` | Downloaded model files and local runtime state | Ignored |
 | `tools/.downloads/` | Verified download cache | Ignored |
 
-## macOS (experimental)
+## macOS
 
-Apple Silicon Macs can run Bon with `setup-mac.sh` instead of `setup-repo.cmd`. It downloads the pinned Prism llama.cpp macOS arm64 build (SHA-256 checked), creates `.venv` with `huggingface_hub` 1.32.0, and pulls the default `bon2.5:27b-5gb` model. Start Bon with `./bon`; with no arguments it runs Bonsai 2.5.
+Run `./setup-repo-mac.sh` (Apple Silicon or Intel, macOS 12+). It needs only tools that ship with macOS and is fully unattended. It downloads, SHA-256 verifies and stores inside the repository: portable CPython 3.15.3 (`tools/python-macos/`), hash-pinned wheels (`tools/requirements-macos-<arch>.txt`, installed with `--require-hashes`), the pinned Prism llama.cpp build (`tools/prism-macos/`) and the default model from `tools/tool-lock.json`. It never touches system Python, Homebrew or your shell profile. Use `--skip-model` to skip the model download. Start Bon with `./bon`; `./bon pull <tag>` and `./bon run <tag>` work exactly as on Windows.
 
-Limits: this path has been smoke-tested on an 18 GB M3 Pro only; the Windows CUDA path is unchanged; web search depends on DuckDuckGo and may be blocked by bot verification.
+Static proof for Apple M-series: `python scripts/verify-macos-pins.py` downloads every pinned macOS archive, checks its SHA-256, confirms the Mach-O headers of the interpreter and `llama-server` are arm64, and confirms every pinned wheel is on PyPI with its hash and an arm64-compatible tag. The unit tests also pin these facts offline.
+
+Limits: the macOS path has been smoke-tested on an 18 GB Apple Silicon Mac; Intel Macs use the pinned x64 build but are untested and slow; web search depends on DuckDuckGo and may be blocked by bot verification.
 
 ## Troubleshooting
 
 - If `bon` is not found after setup, open a new terminal or run `bon.cmd` from the repository directory.
 - If setup reports less than 9 GiB free, free space on the drive containing the repository.
-- If Python packages are missing, rerun `setup-repo.cmd`; Bon does not install or upgrade packages while serving prompts.
+- If Python packages are missing, rerun `setup-repo-win.cmd`; Bon does not install or upgrade packages while serving prompts.
 - If you do not accept the component terms, do not run setup. There is no interactive terms prompt or acceptance switch.
-- If the model download is interrupted, rerun setup or repeat `bon pull bon2.5:27b-5gb`/`bon pull bon2:27b-7gb`; the model is downloaded from the pinned Hugging Face revision.
+- If the model download is interrupted, rerun setup or repeat `bon pull <tag>`; the model is downloaded from the pinned Hugging Face revision.
 - If GPU memory is insufficient, close other GPU workloads, use `/slot 1`, or select a smaller context with `/context <tokens>`. These changes trade concurrency/context for memory.
 
 For privacy and license boundaries, read [PRIVACY.md](PRIVACY.md) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
