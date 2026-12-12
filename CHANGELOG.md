@@ -7,7 +7,7 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 ### Added
 
 - Experimental macOS (Apple Silicon) launcher (`bon`) and setup script (`setup-mac.sh`) that use the pinned Prism llama.cpp macOS arm64 build.
-- Ternary-Bonsai 2.5 model tags (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`); the repository default remains `bon2:27b-5gb`.
+- Ternary-Bonsai 2.5 model tags (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`); the default is now `bon2.5:27b-5gb` (smallest, fastest Bonsai 2.5 pack; Bonsai 2 tags remain available).
 - Verified portable Visual C++ runtime DLLs and WiX extraction, removing an implicit dependency on a system-wide C++ runtime.
 - Portable Windows setup using pinned Python 3.12.10 embedded, an isolated `.venv`, and pinned inference/runtime downloads.
 - Local CLI chat with `bon2:27b-5gb` as the default model and optional on-demand `bon2:27b-7gb` downloads.

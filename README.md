@@ -27,7 +27,7 @@ Requirements: 64-bit Windows 11 with its built-in PowerShell/.NET tools, interne
 1. Review the [setup terms and component notices](SETUP-GUIDE.md#unattended-installation-and-terms). Run `setup-repo.cmd` only if you accept the applicable upstream terms.
 2. Setup is fully unattended: it prints the terms notice, downloads and verifies the pinned components, and never requests an acceptance response.
 3. Open a new terminal if setup added the repository directory to your user PATH.
-4. Run `bon` (or `bon.cmd` from this directory). To choose a model explicitly, use `bon run bon2:27b-5gb` or `bon run bon2:27b-7gb`.
+4. Run `bon` (or `bon.cmd` from this directory). To choose a model explicitly, use `bon run bon2.5:27b-5gb` or `bon run bon2.5:27b-7gb`.
 
 The default `bon2:27b-5gb` GGUF is about 5.95 GB and is downloaded from Hugging Face during setup. The optional `bon2:27b-7gb` model is about 7.21 GB and is not downloaded automatically; `bon run bon2:27b-7gb` downloads it on first use. Details are in [SETUP-GUIDE.md](SETUP-GUIDE.md).
 
@@ -45,7 +45,7 @@ The public repository contains source, scripts, and documentation, not downloade
 ## What Bon does at runtime
 
 - Runs the model server on `127.0.0.1`; normal inference is local after model and runtime downloads.
-- Defaults to `bon2:27b-5gb`, deterministic sampling settings, a fast 34,816-token total context profile, two concurrent server slots, and history off.
+- Defaults to `bon2.5:27b-5gb`, deterministic sampling settings, a fast 34,816-token total context profile, two concurrent server slots, and history off.
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional `bon2:27b-7gb` installation and model switching.
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
