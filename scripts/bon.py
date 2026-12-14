@@ -498,6 +498,113 @@ def warm_up_server():
             with urllib.request.urlopen(request,timeout=300) as response: response.read()
         except (OSError,urllib.error.URLError): return False
     return True
+# ---- Context limits and conversation compaction (the /context and /compact command sets) ----
+REPL_SETTINGS_FILE=WORK/'repl-settings.json'
+DEFAULT_AUTO_COMPACT_PERCENT=1.0   # compact automatically when this share of the input context (or less) is left
+COMPACT_TARGET_PERCENT=10.0        # a compaction shrinks the conversation to at most this share of its size
+MIN_INPUT_TOKENS=1_024
+MIN_OUTPUT_TOKENS=16
+SUMMARY_WRAPPER_TOKENS=24
+MIN_SUMMARY_TOKENS=64
+COMPACT_PREFIX='[Summary of the earlier conversation]\n'
+def set_output_limit(tokens):
+    global REQUEST_MAX_OUTPUT_TOKENS
+    REQUEST_MAX_OUTPUT_TOKENS=int(tokens)
+def parse_token_count(text):
+    """'32768', '32,768', '32.768', '32_768' or '32k' -> 32768; None when it is not a positive token count."""
+    match=re.fullmatch(r'(\d+)k|(\d[\d_.,]*)',text.strip().casefold())
+    if not match: return None
+    value=int(match.group(1))*1024 if match.group(1) else int(re.sub(r'[_.,]','',match.group(2)))
+    return value if value>0 else None
+def parse_percent(text):
+    """'10', '10%', '%10' or '2.5%' -> 10.0 / 2.5; None unless it is above 0 and below 100."""
+    match=re.fullmatch(r'%?\s*(\d+(?:[.,]\d+)?)\s*%?',text.strip())
+    if not match: return None
+    value=float(match.group(1).replace(',','.'))
+    return value if 0<value<100 else None
+def parse_context_limits(words):
+    """['input','32768','output','8192'] -> {'input':32768,'output':8192}; None when the words do not fit that form."""
+    names={'input':'input','in':'input','output':'output','out':'output'}
+    limits={}
+    if not words or len(words)%2: return None
+    for name,value in zip(words[0::2],words[1::2]):
+        key=names.get(name.casefold()); tokens=parse_token_count(value)
+        if key is None or tokens is None or key in limits: return None
+        limits[key]=tokens
+    return limits
+def load_repl_settings():
+    settings={'auto_compact':True,'auto_compact_percent':DEFAULT_AUTO_COMPACT_PERCENT}
+    try: stored=json.loads(REPL_SETTINGS_FILE.read_text(encoding='utf-8'))
+    except (OSError,ValueError,TypeError): return settings
+    if isinstance(stored,dict):
+        if isinstance(stored.get('auto_compact'),bool): settings['auto_compact']=stored['auto_compact']
+        percent=stored.get('auto_compact_percent')
+        if isinstance(percent,(int,float)) and not isinstance(percent,bool) and 0<percent<100: settings['auto_compact_percent']=float(percent)
+    return settings
+def save_repl_settings(settings):
+    try:
+        temporary=REPL_SETTINGS_FILE.with_suffix('.tmp')
+        temporary.write_text(json.dumps(settings),encoding='utf-8'); temporary.replace(REPL_SETTINGS_FILE)
+    except OSError as error: print(f'[REPL] Could not save the settings: {error}')
+def server_json(path,body,timeout=900):
+    request=urllib.request.Request(f'http://127.0.0.1:{PORT}{path}',json.dumps(body,ensure_ascii=False).encode('utf-8'),{'Content-Type':'application/json'})
+    with urllib.request.urlopen(request,timeout=timeout) as response: return json.load(response)
+def count_prompt_tokens(messages):
+    # Exact: the server renders the same chat template and tool definition it uses for a real request
+    # and tokenizes the result. If that fails, estimate generously from the text length.
+    body=build_chat_payload(messages,stream=False,include_tools=True)
+    try:
+        prompt=server_json('/apply-template',{key:body[key] for key in ('messages','tools','chat_template_kwargs')},120)['prompt']
+        return len(server_json('/tokenize',{'content':prompt,'add_special':False,'parse_special':True},120)['tokens'])
+    except (OSError,KeyError,TypeError,ValueError):
+        return sum(len(json.dumps(message,ensure_ascii=False)) for message in messages)//3+512
+def complete_chat(messages,max_tokens):
+    """One answer without printing it and without tool calls: (text, finish_reason)."""
+    data=server_json('/v1/chat/completions',build_chat_payload(messages,stream=False,max_tokens=max_tokens,include_tools=False))
+    choice=data['choices'][0]
+    return (choice.get('message',{}).get('content') or '').strip(),choice.get('finish_reason')
+def compaction_request(budget_tokens,focus=''):
+    request=('Stop answering and compress our whole conversation so far into one dense summary, written in the language I have been using. '
+        'Keep what is needed to continue seamlessly: my goals and preferences, facts, names, numbers, decisions, open questions and what we were discussing last. '
+        f'No preamble and no commentary. Use at most {max(20,budget_tokens//2)} words.')
+    return request+(f' Pay special attention to: {focus}' if focus else '')
+def trim_to_sentence(text):
+    # A summary cut off by the token budget ends at its last complete sentence.
+    end=max(text.rfind(mark) for mark in ('. ','! ','? ','.\n','!\n','?\n'))
+    return text[:end+1].strip() if end>len(text)//2 else text.strip()
+def compacted_history(summary):
+    return [{'role':'user','content':COMPACT_PREFIX+summary},{'role':'assistant','content':'Understood. I will continue from this summary.'}]
+def summarize_messages(system_message,history,budget_tokens,slot_context,focus='',ask=None,count=None,depth=0):
+    # The summary request is appended to the real conversation, so the server reuses the prompt it has
+    # already cached. A conversation too large for one request is summarized in two halves, then merged.
+    ask=ask or complete_chat; count=count or count_prompt_tokens
+    messages=[system_message,*history,{'role':'user','content':compaction_request(budget_tokens,focus)}]
+    if len(history)<2 or depth>=4 or count(messages)+budget_tokens<=slot_context:
+        text,finish_reason=ask(messages,budget_tokens)
+        return trim_to_sentence(text) if finish_reason=='length' else text
+    middle=len(history)//2
+    while middle<len(history)-1 and history[middle].get('role')=='tool': middle+=1
+    parts=[summarize_messages(system_message,half,budget_tokens,slot_context,focus,ask,count,depth+1) for half in (history[:middle],history[middle:])]
+    return summarize_messages(system_message,compacted_history('\n\n'.join(parts)),budget_tokens,slot_context,focus,ask,count,depth+1)
+def context_usage(used_tokens,input_limit,threshold_percent):
+    input_limit=max(1,input_limit)
+    used_percent=100.0*used_tokens/input_limit
+    left_percent=max(0.0,100.0-used_percent)
+    trigger_tokens=int(input_limit*(100.0-threshold_percent)/100.0)
+    return {'used_percent':used_percent,'left_percent':left_percent,'left_tokens':max(0,input_limit-used_tokens),
+        'until_auto_percent':max(0.0,left_percent-threshold_percent),'until_auto_tokens':max(0,trigger_tokens-used_tokens)}
+REPL_HELP=(
+    '/context | /context status              context use, input and output limits',
+    '/context input <n> output <n>           set the input and/or output token limit (also 32k, 32,768)',
+    '/context fast | max | <total tokens>    set the server context (input limit = total - output limit)',
+    '/compact [<percent>] [focus text]       summarize the conversation to at most 10% (or <percent>) of its size',
+    '/compact auto [on | off | <percent>]    auto-compaction and the share of input context left that triggers it',
+    '/compact status                         context use and distance to auto-compaction',
+    '/hist on | off | clear                  keep the conversation between questions (off = each question alone)',
+    '/model <tag> | /pull <tag> | /slot 1|2  switch model, download a model, set parallel slots',
+    '/search <query>                         answer from a web search',
+    '/help | /exit',
+)
 def start_server_resilient(model,tag,context_tokens=None,slots=None):
     # Start the server, stepping down the fallback ladder until a profile starts.
     global SERVER_FALLBACK_LEVEL
@@ -625,17 +732,126 @@ def main():
         lease=register_server_client()
         active_context=context_for(current_tag)
         model=get_model(current_tag); proc,lf,server_owned=start_server_resilient(model,current_tag,active_context,active_slots)
+        last_finish=None
         def chat(messages,include_tools=False):
             # Repeat the request after an automatic restart if the server died while answering.
-            nonlocal proc,lf,server_owned
+            nonlocal proc,lf,server_owned,last_finish
             while True:
-                try: return stream_chat(messages,include_tools=include_tools)
+                try:
+                    result=stream_chat(messages,include_tools=include_tools); last_finish=result['finish_reason']
+                    return result
                 except OSError:
                     if healthy(): raise
                     proc,lf,server_owned=recover_server(proc,lf,model,current_tag,active_context,active_slots)
+        settings=load_repl_settings(); compactions=0; history=[]; history_enabled=False
+        def ask(messages,max_tokens):
+            nonlocal proc,lf,server_owned
+            while True:
+                try: return complete_chat(messages,max_tokens)
+                except OSError:
+                    if healthy(): raise
+                    proc,lf,server_owned=recover_server(proc,lf,model,current_tag,active_context,active_slots)
+        input_override=None; base_tokens=None
+        def input_limit():
+            # The server context may be larger than input + output after the limits were lowered; the
+            # limits are then enforced here, without restarting the server or losing its prompt cache.
+            available=max_input_for(current_tag,active_context,active_slots)
+            return min(available,input_override) if input_override else available
+        def fixed_tokens():
+            # The prompt that every request carries: system prompt, tool definition and the frame of one question.
+            nonlocal base_tokens
+            if base_tokens is None: base_tokens=count_prompt_tokens([system_message(),{'role':'user','content':''}])
+            return base_tokens
+        def system_message(): return {'role':'system','content':instructions}
+        def used_tokens(extra=()): return count_prompt_tokens([system_message(),*history,*extra])
+        def limits_line():
+            return (f"input limit: {input_limit():,}; output limit: {REQUEST_MAX_OUTPUT_TOKENS:,}; server context: {active_context:,}"
+                +(f" ({active_slots} slots, {slot_context_for(current_tag,active_context,active_slots):,} each)" if active_slots>1 else ''))
+        def compact_history(percent=COMPACT_TARGET_PERCENT,focus=''):
+            nonlocal compactions
+            if not history:
+                print('[REPL] Nothing to compact: the conversation is empty'+('.' if history_enabled else ' (history is off; turn it on with /hist on).')); return False
+            base=fixed_tokens(); before=max(1,used_tokens()-base)
+            budget=min(max(MIN_SUMMARY_TOKENS,int(before*percent/100.0)-SUMMARY_WRAPPER_TOKENS),REQUEST_MAX_OUTPUT_TOKENS)
+            print(f'[REPL] Compacting {before:,} conversation tokens to at most {percent:g}% ...',flush=True)
+            try: summary=summarize_messages(system_message(),history,budget,slot_context_for(current_tag,active_context,active_slots),focus,ask)
+            except (OSError,RuntimeError,KeyError,IndexError,TypeError,ValueError) as error:
+                print(f'[ERROR] Compaction failed; the conversation is unchanged: {error}'); return False
+            if not summary:
+                print('[REPL] The model returned an empty summary; the conversation is unchanged.'); return False
+            replacement=compacted_history(summary); after=max(1,count_prompt_tokens([system_message(),*replacement])-base)
+            if after>=before:
+                print(f'[REPL] The conversation is only {before:,} tokens; a summary would not be shorter. Nothing changed.'); return False
+            history[:]=replacement; compactions+=1
+            usage=context_usage(used_tokens(),input_limit(),settings['auto_compact_percent'])
+            print(f"[REPL] Compacted: {before:,} -> {after:,} conversation tokens ({100.0*after/before:.1f}%). Context used: {usage['used_percent']:.1f}%.")
+            return True
+        def ensure_room(extra=()):
+            # Compact automatically when too little input context is left; refuse a request that cannot fit.
+            limit=input_limit()
+            if extra and count_prompt_tokens([system_message(),*extra])>limit:
+                print(f'[REPL] This message alone needs more than the input limit of {limit:,} tokens. Shorten it or raise the limit with /context input <tokens>.')
+                return False
+            used=used_tokens(extra); usage=context_usage(used,limit,settings['auto_compact_percent'])
+            # Compacting only helps when the conversation itself, not the new message, is what fills the context.
+            if history and settings['auto_compact'] and usage['left_percent']<=settings['auto_compact_percent'] and used_tokens()-fixed_tokens()>4*MIN_SUMMARY_TOKENS:
+                print(f"[REPL] Auto-compaction: {usage['left_percent']:.1f}% of the input context is left (threshold {settings['auto_compact_percent']:g}%).")
+                if compact_history(): used=used_tokens(extra)
+            if used>limit:
+                print(f'[REPL] This needs {used:,} input tokens but the input limit is {limit:,}. Shorten it, run /compact, or raise the limit with /context input <tokens>.')
+                return False
+            return True
+        def print_status(kind):
+            limit=input_limit(); base=fixed_tokens(); used=max(base,used_tokens()) if history else base
+            usage=context_usage(used,limit,settings['auto_compact_percent'])
+            print(f"[REPL] Context used: {usage['used_percent']:.1f}% ({used:,} of {limit:,} input tokens; {usage['left_tokens']:,} free)")
+            print(f"[REPL] Conversation: {used-base:,} tokens in {len(history)} messages; fixed system prompt: {base:,} tokens")
+            if kind=='context':
+                print(f"[REPL] Input limit: {limit:,} tokens")
+                print(f"[REPL] Output limit: {REQUEST_MAX_OUTPUT_TOKENS:,} tokens")
+                print(f"[REPL] Server context: {active_context:,} tokens"+(f" in {active_slots} slots of {slot_context_for(current_tag,active_context,active_slots):,}" if active_slots>1 else '')+(' (more than input + output; the limits are enforced by Bon)' if limit+REQUEST_MAX_OUTPUT_TOKENS<slot_context_for(current_tag,active_context,active_slots) else ''))
+                print(f"[REPL] Model: {current_tag}; server profile: {FALLBACK_STEPS[SERVER_FALLBACK_LEVEL][0]}")
+            if settings['auto_compact']:
+                print(f"[REPL] Until auto-compaction: {usage['until_auto_percent']:.1f}% ({usage['until_auto_tokens']:,} tokens)")
+                print(f"[REPL] Auto-compaction threshold: {settings['auto_compact_percent']:g}% of the input context left (ON)")
+            else:
+                print(f"[REPL] Auto-compaction: OFF (saved threshold: {settings['auto_compact_percent']:g}% of the input context left)")
+            print(f"[REPL] History: {'ON' if history_enabled else 'OFF (each question stands alone; /hist on keeps the conversation)'}; compactions this session: {compactions}")
+        def apply_limits(new_input,new_output,new_context=None):
+            # Takes effect at once. Limits that fit in the running server's context are applied without a
+            # restart (the prompt cache survives); a larger total, or an explicit total, restarts the server.
+            # The conversation is kept either way.
+            nonlocal proc,lf,server_owned,active_context,input_override
+            old_context,old_output,old_override=active_context,REQUEST_MAX_OUTPUT_TOKENS,input_override
+            if new_context is None:
+                needed=(new_input+new_output)*active_slots
+                new_context=old_context if needed<=old_context else needed
+            if new_context!=old_context:
+                if not server_owned:
+                    print('[REPL] This REPL is attached to a shared server; its context can only be enlarged from the REPL that started it.'); return
+                print(f'[REPL] Changing server context: {old_context:,} -> {new_context:,} (restarting the model server) ...',flush=True)
+                stop_server(proc,lf); proc=None; lf=None; set_output_limit(new_output); input_override=new_input
+                try:
+                    reset_server_fallback(); proc,lf,server_owned=start_server(model,current_tag,new_context,active_slots); active_context=new_context
+                except Exception as error:
+                    print(f'[ERROR] Context change failed: {error}'); set_output_limit(old_output); input_override=old_override
+                    try:
+                        proc,lf,server_owned=start_server_resilient(model,current_tag,old_context,active_slots)
+                        print(f'[REPL] Restored the previous limits: {limits_line()}.')
+                    except Exception as restore_error:
+                        fail(f'Context change failed and the previous context could not be restored: {restore_error}')
+                    return
+            else:
+                if new_output==old_output and new_input==input_limit():
+                    print(f'[REPL] Already set: {limits_line()}.'); return
+                set_output_limit(new_output); input_override=new_input
+            print(f'[REPL] Now active: {limits_line()}.')
+            tested=MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS)
+            if active_context>tested:
+                print(f'[REPL] Note: {active_context:,} is above the {tested:,} measured for an 8 GiB GPU; answers may get slower, and Bon falls back to a lower-memory profile by itself if the GPU runs out of memory.')
+            if history: ensure_room()
         shared_note='Started a new shared server.' if server_owned else 'Connected to the existing shared server.'
-        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). Exit: /exit\n")
-        history=[]; history_enabled=False
+        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). All commands: /help. Exit: /exit\n")
         while True:
             try:
                 text=input('>>> ').strip()
@@ -716,39 +932,58 @@ def main():
                     except Exception as restore_error:
                         fail(f'Slot change failed and the previous setting could not be restored: {restore_error}')
                 continue
+            if command=='/help':
+                for line in REPL_HELP: print('  '+line)
+                continue
             if command=='/context' or command.startswith('/context '):
-                requested_context=command.split(None,1)[1].strip() if ' ' in command else ''
-                if not requested_context:
-                    print(f"[REPL] Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}; slots: {active_slots}")
-                    print('[REPL] Usage: /context fast | /context max | /context <token>')
-                    continue
-                if not server_owned:
-                    print('[REPL] This REPL is attached to a shared server; context changes must be made from the server-owning REPL.'); continue
-                if requested_context in ('fast','default'):
-                    new_context=min(MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS),MODEL_RUNTIME[current_tag]['context'])
-                elif requested_context in ('max','full','native'):
-                    new_context=min(MODEL_RUNTIME[current_tag]['context'],MODEL_NATIVE_CONTEXT_TOKENS)
-                elif requested_context.isdigit():
-                    new_context=min(int(requested_context),MODEL_NATIVE_CONTEXT_TOKENS)
-                    if new_context<REQUEST_MAX_OUTPUT_TOKENS+1:
-                        print(f'[REPL] Context must be at least {REQUEST_MAX_OUTPUT_TOKENS+1:,}.'); continue
+                words=command.split()[1:]
+                usage_text='[REPL] Usage: /context [status] | /context input <tokens> [output <tokens>] | /context output <tokens> | /context fast | /context max | /context <total tokens>'
+                if not words or words==['status']:
+                    print_status('context'); continue
+                maximum=min(MODEL_RUNTIME[current_tag]['context'],MODEL_NATIVE_CONTEXT_TOKENS)
+                limits=parse_context_limits(words)
+                if limits is not None:
+                    new_input=limits.get('input',input_limit()); new_output=limits.get('output',REQUEST_MAX_OUTPUT_TOKENS)
+                    if new_input<MIN_INPUT_TOKENS or new_output<MIN_OUTPUT_TOKENS:
+                        print(f'[REPL] The input limit must be at least {MIN_INPUT_TOKENS:,} and the output limit at least {MIN_OUTPUT_TOKENS}.'); continue
+                    new_context=None; needed=(new_input+new_output)*active_slots
+                elif len(words)==1 and (words[0] in ('fast','default','max','full','native') or parse_token_count(words[0]) is not None):
+                    new_output=REQUEST_MAX_OUTPUT_TOKENS; new_input=None
+                    if words[0] in ('fast','default'): new_context=min(MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS),maximum)
+                    elif words[0] in ('max','full','native'): new_context=maximum
+                    else: new_context=parse_token_count(words[0])
+                    if new_context//active_slots<new_output+MIN_INPUT_TOKENS:
+                        print(f'[REPL] The total context must be at least {(new_output+MIN_INPUT_TOKENS)*active_slots:,} with the current output limit of {new_output:,}; lower the output first with /context output <tokens>.'); continue
+                    needed=new_context; new_input=new_context//active_slots-new_output
+                    if new_context==active_context and input_override in (None,new_input):
+                        print(f'[REPL] Already set: {limits_line()}.'); continue
                 else:
-                    print('[REPL] Invalid context. Usage: /context fast | /context max | /context <token>'); continue
-                if new_context==active_context:
-                    print(f'[REPL] Context is already {active_context:,}.'); continue
-                old_context=active_context
-                print(f'[REPL] Changing context: {old_context:,} -> {new_context:,} ...')
-                stop_server(proc,lf); proc=None; lf=None
-                try:
-                    reset_server_fallback(); proc,lf,server_owned=start_server(model,current_tag,new_context,active_slots); active_context=new_context
-                    print(f"[REPL] Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}; slots: {active_slots}.")
-                except Exception as e:
-                    print(f'[ERROR] Context change failed: {e}')
-                    try:
-                        proc,lf,server_owned=start_server(model,current_tag,old_context,active_slots); active_context=old_context
-                        print(f'[REPL] Restored previous context: {active_context:,}.')
-                    except Exception as restore_error:
-                        fail(f'Context change failed and the previous context could not be restored: {restore_error}')
+                    print(usage_text); continue
+                if needed>maximum:
+                    print(f'[REPL] Input plus output can be at most {maximum//active_slots:,} tokens for {current_tag}; that would need {needed//active_slots:,}.'); continue
+                apply_limits(new_input,new_output,new_context)
+                continue
+            if command=='/compact' or command.startswith('/compact '):
+                words=text.split()[1:]; first=words[0].casefold() if words else ''
+                if first=='status':
+                    print_status('compact'); continue
+                if first=='auto':
+                    choice=' '.join(words[1:]).casefold()
+                    if choice in ('','on'): settings['auto_compact']=True
+                    elif choice=='off': settings['auto_compact']=False
+                    elif parse_percent(choice) is not None: settings['auto_compact']=True; settings['auto_compact_percent']=parse_percent(choice)
+                    else:
+                        print('[REPL] Usage: /compact auto | /compact auto on | /compact auto off | /compact auto <percent of input context left, e.g. 10%>'); continue
+                    save_repl_settings(settings)
+                    if settings['auto_compact']:
+                        print(f"[REPL] Auto-compaction: ON, when {settings['auto_compact_percent']:g}% or less of the input context is left.")
+                        if not history_enabled: print('[REPL] Note: history is off, so there is no conversation to compact yet; turn it on with /hist on.')
+                        elif history: ensure_room()
+                    else:
+                        print(f"[REPL] Auto-compaction: OFF (the {settings['auto_compact_percent']:g}% threshold is kept for /compact auto on).")
+                    continue
+                percent=parse_percent(first) if first else None
+                compact_history(percent if percent is not None else COMPACT_TARGET_PERCENT,' '.join(words[1:] if percent is not None else words))
                 continue
             if command in ('/hist on','/history on'):
                 history_enabled=True; print('[REPL] History: ON'); continue
@@ -758,6 +993,7 @@ def main():
                 print(f"[REPL] History: {'ON' if history_enabled else 'OFF (one-shot)'}"); continue
             if command in ('/clear','/hist clear','/history clear'):
                 history.clear(); print('[REPL] Conversation history cleared.'); continue
+            if not ensure_room([{'role':'user','content':text}]): continue
             forced_search_query=explicit_search_query(text)
             current_messages=([*history] if history_enabled else [])+[{'role':'user','content':text}]
             turn_history=[{'role':'user','content':text}]
@@ -812,6 +1048,8 @@ def main():
                             final=chat([{'role':'system','content':instructions}]+current_messages+[assistant_tool_message,tool_message])
                             reply=final['reply']; repetition=final['repetition']; stopped_for_repetition=final['stopped_for_repetition']
                             turn_history.extend([assistant_tool_message,tool_message,{'role':'assistant','content':reply}])
+                if last_finish=='length':
+                    print(f'[REPL] The answer stopped at the output limit of {REQUEST_MAX_OUTPUT_TOKENS:,} tokens; raise it with /context output <tokens>.')
                 if not reply:
                     print('\n[REPL] The model returned no text.\n')
                 if stopped_for_repetition and repetition:
