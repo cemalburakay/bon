@@ -224,6 +224,117 @@ class BonTests(unittest.TestCase):
         self.assertIn("currently unavailable", error)
 
 
+class ContextAndCompactionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = runpy.run_path(str(SOURCE))
+
+    def test_token_counts_accept_common_spellings(self):
+        parse = self.app["parse_token_count"]
+        self.assertEqual([parse(t) for t in ("32768", "32,768", "32.768", "32_768", "32k", "8K")], [32768] * 5 + [8192])
+        self.assertEqual([parse(t) for t in ("", "0", "abc", "-5", "1.5k", "k")], [None] * 6)
+
+    def test_percent_accepts_both_sign_positions(self):
+        parse = self.app["parse_percent"]
+        self.assertEqual([parse(t) for t in ("10", "10%", "%10", "2,5%", "0.5")], [10.0, 10.0, 10.0, 2.5, 0.5])
+        self.assertEqual([parse(t) for t in ("0", "100", "150", "on", "")], [None] * 5)
+
+    def test_context_limits_can_be_given_together_or_alone(self):
+        parse = self.app["parse_context_limits"]
+        self.assertEqual(parse(["input", "32768", "output", "8192"]), {"input": 32768, "output": 8192})
+        self.assertEqual(parse(["output", "4k", "input", "16k"]), {"input": 16384, "output": 4096})
+        self.assertEqual(parse(["input", "2048"]), {"input": 2048})
+        self.assertEqual(parse(["out", "512"]), {"output": 512})
+        for bad in ([], ["input"], ["input", "x"], ["fast"], ["input", "1", "input", "2"], ["status"]):
+            self.assertIsNone(parse(bad))
+
+    def test_context_usage_reports_distance_to_auto_compaction(self):
+        usage = self.app["context_usage"](9_000, 10_000, 1.0)
+        self.assertEqual((round(usage["used_percent"]), round(usage["left_percent"]), round(usage["until_auto_percent"])), (90, 10, 9))
+        self.assertEqual((usage["left_tokens"], usage["until_auto_tokens"]), (1_000, 900))
+        full = self.app["context_usage"](12_000, 10_000, 1.0)
+        self.assertEqual((full["left_percent"], full["until_auto_percent"], full["left_tokens"], full["until_auto_tokens"]), (0.0, 0.0, 0, 0))
+
+    def test_settings_survive_a_restart_and_ignore_bad_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "repl-settings.json"
+            with patch.dict(self.app["load_repl_settings"].__globals__, {"REPL_SETTINGS_FILE": path}):
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
+                self.app["save_repl_settings"]({"auto_compact": False, "auto_compact_percent": 10.0})
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": False, "auto_compact_percent": 10.0})
+                path.write_text('{"auto_compact": "yes", "auto_compact_percent": 500}', encoding="utf-8")
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
+                path.write_text("not json", encoding="utf-8")
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
+
+    def test_summary_request_is_appended_to_the_cached_conversation(self):
+        system = {"role": "system", "content": "s"}
+        history = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+        seen = []
+
+        def ask(messages, max_tokens):
+            seen.append((messages, max_tokens))
+            return "Short summary.", "stop"
+
+        result = self.app["summarize_messages"](system, history, 200, 10_000, "dates", ask, lambda messages: 100)
+        self.assertEqual(result, "Short summary.")
+        messages, max_tokens = seen[0]
+        self.assertEqual(messages[:3], [system, *history])
+        self.assertEqual(messages[3]["role"], "user")
+        self.assertIn("dates", messages[3]["content"])
+        self.assertEqual(max_tokens, 200)
+
+    def test_oversized_conversation_is_summarized_in_halves_then_merged(self):
+        system = {"role": "system", "content": "s"}
+        history = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "", "tool_calls": [{}]},
+                   {"role": "tool", "content": "r"}, {"role": "assistant", "content": "a1"},
+                   {"role": "user", "content": "q2"}, {"role": "assistant", "content": "a2"}]
+        calls = []
+
+        def ask(messages, max_tokens):
+            calls.append(messages[1:-1])
+            return f"part{len(calls)}", "stop"
+
+        count = lambda messages: 9_000 if len(messages) == 8 else 100
+        result = self.app["summarize_messages"](system, history, 200, 5_000, "", ask, count)
+        self.assertEqual(result, "part3")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0] + calls[1], history)
+        self.assertNotEqual(calls[1][0]["role"], "tool")  # a tool result is never separated from its call
+        self.assertIn("part1", calls[2][0]["content"])
+        self.assertIn("part2", calls[2][0]["content"])
+
+    def test_cut_off_summary_ends_at_a_sentence(self):
+        system = {"role": "system", "content": "s"}
+        history = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+        ask = lambda messages, max_tokens: ("First sentence is complete. Second one is also fine. The third was cut of", "length")
+        self.assertEqual(self.app["summarize_messages"](system, history, 50, 10_000, "", ask, lambda m: 1),
+                         "First sentence is complete. Second one is also fine.")
+
+    def test_compacted_history_is_a_user_and_assistant_pair(self):
+        compacted = self.app["compacted_history"]("facts")
+        self.assertEqual([m["role"] for m in compacted], ["user", "assistant"])
+        self.assertTrue(compacted[0]["content"].endswith("facts"))
+
+    def test_output_limit_changes_at_run_time(self):
+        app = runpy.run_path(str(SOURCE))
+        tag = app["DEFAULT_MODEL_TAG"]
+        self.assertEqual(app["max_input_for"](tag), 32_768)
+        app["set_output_limit"](4_096)
+        self.assertEqual(app["max_input_for"](tag), 36_864)
+        command = [str(part) for part in app["server_command"]("m.gguf", tag)]
+        self.assertEqual(command[command.index("-n") + 1], "4096")
+
+    def test_token_count_falls_back_to_an_estimate_without_a_server(self):
+        with patch.dict(self.app["count_prompt_tokens"].__globals__, {"server_json": Mock(side_effect=OSError("down"))}):
+            self.assertGreater(self.app["count_prompt_tokens"]([{"role": "user", "content": "x" * 3000}]), 1000)
+
+    def test_help_lists_the_new_commands(self):
+        text = "\n".join(self.app["REPL_HELP"])
+        for command in ("/context input", "/context | /context status", "/compact auto", "/compact status", "/hist"):
+            self.assertIn(command, text)
+
+
 if __name__ == "__main__":
     unittest.main()
 
