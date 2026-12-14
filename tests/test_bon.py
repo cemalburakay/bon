@@ -27,7 +27,7 @@ class BonTests(unittest.TestCase):
         self.assertTrue((ROOT / ".instructions" / "bon-general-assistant.md").is_file())
         self.assertIn("Bon uygulamasında", self.app["load_instructions"]())
 
-    def test_fast_context_budget(self):
+    def test_default_context_budget(self):
         tag = self.app["DEFAULT_MODEL_TAG"]
         self.assertEqual(self.app["context_for"](tag), 40_960)
         self.assertEqual(self.app["slot_context_for"](tag), 40_960)
@@ -245,7 +245,7 @@ class ContextAndCompactionTests(unittest.TestCase):
         self.assertEqual(parse(["output", "4k", "input", "16k"]), {"input": 16384, "output": 4096})
         self.assertEqual(parse(["input", "2048"]), {"input": 2048})
         self.assertEqual(parse(["out", "512"]), {"output": 512})
-        for bad in ([], ["input"], ["input", "x"], ["fast"], ["input", "1", "input", "2"], ["status"]):
+        for bad in ([], ["input"], ["input", "x"], ["length", "max"], ["input", "1", "input", "2"], ["status"]):
             self.assertIsNone(parse(bad))
 
     def test_context_usage_reports_distance_to_auto_compaction(self):
@@ -259,13 +259,13 @@ class ContextAndCompactionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "repl-settings.json"
             with patch.dict(self.app["load_repl_settings"].__globals__, {"REPL_SETTINGS_FILE": path}):
-                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
-                self.app["save_repl_settings"]({"auto_compact": False, "auto_compact_percent": 10.0})
-                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": False, "auto_compact_percent": 10.0})
-                path.write_text('{"auto_compact": "yes", "auto_compact_percent": 500}', encoding="utf-8")
-                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0, "max_turns": 0})
+                self.app["save_repl_settings"]({"auto_compact": False, "auto_compact_percent": 10.0, "max_turns": 6})
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": False, "auto_compact_percent": 10.0, "max_turns": 6})
+                path.write_text('{"auto_compact": "yes", "auto_compact_percent": 500, "max_turns": -3}', encoding="utf-8")
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0, "max_turns": 0})
                 path.write_text("not json", encoding="utf-8")
-                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0})
+                self.assertEqual(self.app["load_repl_settings"](), {"auto_compact": True, "auto_compact_percent": 1.0, "max_turns": 0})
 
     def test_summary_request_is_appended_to_the_cached_conversation(self):
         system = {"role": "system", "content": "s"}
@@ -328,6 +328,42 @@ class ContextAndCompactionTests(unittest.TestCase):
     def test_token_count_falls_back_to_an_estimate_without_a_server(self):
         with patch.dict(self.app["count_prompt_tokens"].__globals__, {"server_json": Mock(side_effect=OSError("down"))}):
             self.assertGreater(self.app["count_prompt_tokens"]([{"role": "user", "content": "x" * 3000}]), 1000)
+
+    def test_context_length_replaces_the_old_size_commands(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("words[0]=='length' and (words[1] in ('min','avg','max')", text)
+        for old in ("BON_CONTEXT_MODE", "CONTEXT_MODE", "fast_context", "FAST_CONTEXT", "'fast'", "/context fast", "/context max"):
+            self.assertNotIn(old, text)
+        self.assertNotIn("fast_context", (ROOT / "tools" / "tool-lock.json").read_text(encoding="utf-8"))
+        self.assertIn("/context length <tokens|min|avg|max>", "\n".join(self.app["REPL_HELP"]))
+
+    def test_oldest_turns_are_dropped_beyond_the_limit(self):
+        u = lambda text: {"role": "user", "content": text}
+        a = lambda text: {"role": "assistant", "content": text}
+        search = [u("q2"), {"role": "assistant", "content": "", "tool_calls": [{}]}, {"role": "tool", "content": "r"}, a("a2")]
+        history = [u("q1"), a("a1"), *search, u("q3"), a("a3")]
+        self.assertEqual([len(turn) for turn in self.app["split_turns"](history)], [2, 4, 2])
+        self.assertEqual(self.app["limit_turns"](history, 0), (history, 0))
+        self.assertEqual(self.app["limit_turns"](history, 3), (history, 0))
+        self.assertEqual(self.app["limit_turns"](history, 2), ([*search, u("q3"), a("a3")], 1))  # a search turn stays whole
+        self.assertEqual(self.app["limit_turns"](history, 1), ([u("q3"), a("a3")], 2))
+
+    def test_compaction_summary_survives_the_turn_limit(self):
+        summary = self.app["compacted_history"]("facts")
+        later = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"},
+                 {"role": "user", "content": "q2"}, {"role": "assistant", "content": "a2"}]
+        self.assertEqual(self.app["limit_turns"](summary + later, 1), (summary + later[2:], 1))
+        self.assertEqual(self.app["limit_turns"](summary + later, 2), (summary + later, 0))
+
+    def test_history_is_on_by_default(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("history=[]; history_enabled=True", text)
+        self.assertNotIn("one-shot", text)
+
+    def test_test_documents_differ_from_their_first_words(self):
+        first, second = self.app["test_document"](3, 1), self.app["test_document"](3, 2)
+        self.assertEqual(first.count("[1."), 3)
+        self.assertNotEqual(first[:4], second[:4])
 
     def test_help_lists_the_new_commands(self):
         text = "\n".join(self.app["REPL_HELP"])
@@ -427,7 +463,7 @@ class PortabilityTests(unittest.TestCase):
         models = self.lock["models"]
         self.assertEqual(models["default"], "bon2.5:27b-5gb-mtp")
         profile = models["runtime"][models["default"]]
-        self.assertEqual((profile["kv"], profile["ubatch"], profile["fast_context"], profile["max_slots"]), ("q4_0", 256, 40960, 1))
+        self.assertEqual((profile["kv"], profile["ubatch"], profile["default_context"], profile["max_slots"]), ("q4_0", 256, 40960, 1))
         self.assertEqual(profile["spec"][:2], ["--spec-type", "draft-mtp"])
         self.assertEqual(profile["spec_darwin"][profile["spec_darwin"].index("--spec-draft-n-max") + 1], "1")
         for tag, runtime in models["runtime"].items():
