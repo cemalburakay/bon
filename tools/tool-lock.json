@@ -38,9 +38,9 @@
     },
     {
       "name": "filelock",
-      "version": "4.5.1",
-      "wheel": "filelock-4.5.1-py3-none-any.whl",
-      "sha256": "45cc800b5371a30a688357e39462584ea36dfacc1409aa6e9fc384de395922aa"
+      "version": "4.5.3",
+      "wheel": "filelock-4.5.3-py3-none-any.whl",
+      "sha256": "06886998a31a109eba424856c325ba935bc3a3d4c78e902b64a0179780f33ea9"
     },
     {
       "name": "packaging",
@@ -56,15 +56,15 @@
     },
     {
       "name": "python-discovery",
-      "version": "1.9.11",
-      "wheel": "python_discovery-1.9.11-py3-none-any.whl",
-      "sha256": "d6807cc4100f1479bf06e0758bccd07e51781da9562cae90ab24252516f0fc66"
+      "version": "1.9.12",
+      "wheel": "python_discovery-1.9.12-py3-none-any.whl",
+      "sha256": "097f976582fd19a46aa223d91a36f8b1778f5739724623d7df18bd4165cecd2b"
     },
     {
       "name": "virtualenv",
-      "version": "21.17.4",
-      "wheel": "virtualenv-21.17.4-py3-none-any.whl",
-      "sha256": "f9891fc1c2ffb9d4170457de0abebb40f3868359c172c5cea486a60e878a1f29"
+      "version": "21.17.5",
+      "wheel": "virtualenv-21.17.5-py3-none-any.whl",
+      "sha256": "29b636fa839139eaf473a5cbb6ef4459af1ed8bb9b4b0be5dcc337f42a3073a6"
     }
   ],
   "python_packages": [
@@ -100,9 +100,9 @@
     },
     {
       "name": "filelock",
-      "version": "4.5.1",
-      "wheel": "filelock-4.5.1-py3-none-any.whl",
-      "sha256": "45cc800b5371a30a688357e39462584ea36dfacc1409aa6e9fc384de395922aa"
+      "version": "4.5.3",
+      "wheel": "filelock-4.5.3-py3-none-any.whl",
+      "sha256": "06886998a31a109eba424856c325ba935bc3a3d4c78e902b64a0179780f33ea9"
     },
     {
       "name": "fsspec",
