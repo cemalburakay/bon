@@ -153,17 +153,18 @@ TOOL_POLICY=(
     'Do not mention the tool call to the user. When using search results, cite source numbers such as [1] and [2].'
 )
 def build_chat_payload(messages, stream=True, max_tokens=None, include_tools=False):
-    payload={'messages':messages,'stream':stream,'seed':DETERMINISTIC_SEED,
+    # Prompt caching is always on. llama-server reuses the longest prefix it has already evaluated, so every
+    # request keeps the same prefix: system prompt first, and the tool definition always present. A request
+    # that must not call the tool sets tool_choice to none instead of dropping the definition, which would
+    # change the prefix and discard the cache (measured: 0 cached tokens instead of 507).
+    payload={'messages':messages,'stream':stream,'seed':DETERMINISTIC_SEED,'cache_prompt':True,
         'temperature':0.0,'top_p':1.0,'top_k':1,'min_p':0.0,'typical_p':1.0,
         'repeat_penalty':REPEAT_PENALTY,'presence_penalty':PRESENCE_PENALTY,'frequency_penalty':FREQUENCY_PENALTY,
         'repeat_last_n':REPEAT_LAST_N,
         'dry_multiplier':0.0,'xtc_probability':0.0,'mirostat_mode':0,
-        'chat_template_kwargs':{'enable_thinking':False}}
+        'chat_template_kwargs':{'enable_thinking':False},
+        'tools':[WEB_SEARCH_TOOL],'tool_choice':'auto' if include_tools else 'none','parallel_tool_calls':False}
     if max_tokens is not None: payload['max_tokens']=max_tokens
-    if include_tools:
-        payload['tools']=[WEB_SEARCH_TOOL]
-        payload['tool_choice']='auto'
-        payload['parallel_tool_calls']=False
     return payload
 def stream_chat(messages, include_tools=False):
     payload=build_chat_payload(messages,stream=True,max_tokens=REQUEST_MAX_OUTPUT_TOKENS,include_tools=include_tools)
