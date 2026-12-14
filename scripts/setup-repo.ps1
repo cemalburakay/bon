@@ -1,7 +1,11 @@
 [CmdletBinding()]
 param(
-    [switch]$SkipPathRegistration
+    [switch]$SkipPathRegistration,
+    [switch]$SkipUpdate,
+    [switch]$SkipModel
 )
+# Running this script again is always safe: every step first checks what is already in place and only
+# changes what differs from tools\tool-lock.json. It updates the clone, then the tools, then the model.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -80,6 +84,99 @@ function Expand-ZipArchive {
     }
 }
 
+function Invoke-Native {
+    # Run a native program without letting its stderr output stop the script; returns its text output.
+    param([Parameter(Mandatory = $true)][string]$FilePath, [string[]]$Arguments = @())
+    $Previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $Output = (& $FilePath @Arguments 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $Previous }
+    return $Output
+}
+
+function Update-Repository {
+    # Fast-forward the clone to its upstream branch. Never discards local work: any doubt means "skip".
+    # Returns $true when new commits were pulled, so the caller can restart with the updated script.
+    if ($SkipUpdate) { return $false }
+    $Git = Get-Command git.exe -ErrorAction SilentlyContinue
+    if (-not $Git -or -not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) {
+        Write-Host 'Update: not a git clone (or git is not installed); using the files as they are.'
+        return $false
+    }
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'never'
+    $Before = Invoke-Native $Git.Source @('-C', $RepoRoot, 'rev-parse', 'HEAD')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Update: skipped (the clone has no commits).'; return $false }
+    $null = Invoke-Native $Git.Source @('-C', $RepoRoot, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Update: skipped (the current branch has no upstream branch).'; return $false }
+    $Dirty = Invoke-Native $Git.Source @('-C', $RepoRoot, 'status', '--porcelain', '--untracked-files=no')
+    if ($LASTEXITCODE -ne 0 -or $Dirty) {
+        Write-Warning 'Update skipped: the clone has local changes. Commit or revert them and rerun setup to update.'
+        return $false
+    }
+    $null = Invoke-Native $Git.Source @('-C', $RepoRoot, 'fetch', '--quiet')
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Update skipped: could not reach the remote repository.'; return $false }
+    $null = Invoke-Native $Git.Source @('-C', $RepoRoot, 'merge', '--ff-only', '--quiet', '@{u}')
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Update skipped: the local branch has diverged from its upstream and cannot be fast-forwarded.'
+        return $false
+    }
+    $After = Invoke-Native $Git.Source @('-C', $RepoRoot, 'rev-parse', 'HEAD')
+    if ($After -ne $Before) {
+        Write-Host "Update: pulled new commits ($($Before.Substring(0, 7)) -> $($After.Substring(0, 7)))."
+        return $true
+    }
+    Write-Host 'Update: the clone is already up to date.'
+    return $false
+}
+
+function Set-FileText {
+    # Write a small generated file only when its content differs, so a rerun leaves it untouched.
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Text, [Text.Encoding]$Encoding = [Text.Encoding]::ASCII)
+    if ((Test-Path -LiteralPath $Path -PathType Leaf) -and [IO.File]::ReadAllText($Path, $Encoding) -ceq $Text) { return }
+    [IO.File]::WriteAllText($Path, $Text, $Encoding)
+}
+
+function Test-InstallMarker {
+    # A marker is written only after a component was extracted completely, so an interrupted or
+    # outdated extraction is detected and repeated.
+    param([Parameter(Mandatory = $true)][string]$Directory, [Parameter(Mandatory = $true)][string]$Expected)
+    $Marker = Join-Path $Directory '.bon-installed'
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) { return $false }
+    return ([IO.File]::ReadAllText($Marker).Trim() -eq $Expected)
+}
+
+function Set-InstallMarker {
+    param([Parameter(Mandatory = $true)][string]$Directory, [Parameter(Mandatory = $true)][string]$Expected)
+    [IO.File]::WriteAllText((Join-Path $Directory '.bon-installed'), $Expected, [Text.Encoding]::ASCII)
+}
+
+function Stop-RepositoryServers {
+    # A running llama-server from this folder locks the runtime files that are about to be replaced.
+    $Prefix = [IO.Path]::GetFullPath($PrismRoot).TrimEnd('\') + '\'
+    $Servers = @(Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and [IO.Path]::GetFullPath($_.Path).StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase)
+    })
+    foreach ($Server in $Servers) {
+        Write-Host "Stopping the running Bon model server (PID $($Server.Id)) so its files can be replaced ..."
+        Stop-Process -Id $Server.Id -Force -ErrorAction SilentlyContinue
+        try { $Server.WaitForExit(15000) | Out-Null } catch { }
+    }
+}
+
+function Remove-StaleDownloads {
+    # Keep only the archives the lock file still pins; older versions are no longer needed.
+    $Wanted = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $Names = @($PythonArchiveName, $PipArchiveName, $ToolLock.wix.archive, $ToolLock.msvc_runtime.archive) +
+        @($ToolLock.runtime.archives | ForEach-Object { $_.filename }) +
+        @($ToolLock.bootstrap_packages | ForEach-Object { $_.wheel }) + @($ToolLock.python_packages | ForEach-Object { $_.wheel })
+    foreach ($Name in $Names) { $null = $Wanted.Add([string]$Name) }
+    $Stale = @(Get-ChildItem -LiteralPath $DownloadRoot -File -Force -ErrorAction SilentlyContinue | Where-Object {
+        $_.Extension -in @('.whl', '.zip', '.exe', '.partial') -and -not $Wanted.Contains($_.Name)
+    })
+    foreach ($File in $Stale) { Remove-Item -LiteralPath $File.FullName -Force -ErrorAction SilentlyContinue }
+    if ($Stale.Count -gt 0) { Write-Host "Removed $($Stale.Count) downloaded file(s) that are no longer pinned." }
+}
+
 function Get-VerifiedDownload {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
@@ -149,20 +246,57 @@ function Get-PinnedWheel {
 }
 
 function Install-PinnedWheels {
+    # Make the environment contain exactly the pinned packages: install what is missing or at another
+    # version, remove what is no longer pinned, and do nothing when everything already matches.
     param(
         [Parameter(Mandatory = $true)][string]$PythonExecutable,
         [Parameter(Mandatory = $true)][object[]]$Packages,
         [Parameter(Mandatory = $true)][string]$EnvironmentName
     )
 
-    $WheelPaths = @($Packages | ForEach-Object { Get-PinnedWheel -Package $_ })
-    $PreviousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    & $PythonExecutable -m pip install --disable-pip-version-check --no-compile --no-deps --no-index --force-reinstall @WheelPaths
-    $InstallExitCode = $LASTEXITCODE
-    $ErrorActionPreference = $PreviousErrorActionPreference
-    if ($InstallExitCode -ne 0) {
-        throw "Pinned wheel installation failed for $EnvironmentName (exit code $InstallExitCode)."
+    $Probe = "import importlib.metadata as m,json,re; print(json.dumps({re.sub(r'[-_.]+','-',d.metadata['Name']).lower(): d.version for d in m.distributions() if d.metadata['Name']}))"
+    $ProbeText = Invoke-Native $PythonExecutable @('-c', $Probe)
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the packages installed in $EnvironmentName`: $ProbeText" }
+    $Installed = @{}
+    foreach ($Property in ($ProbeText | ConvertFrom-Json).PSObject.Properties) { $Installed[$Property.Name] = [string]$Property.Value }
+    $Wanted = @{}
+    foreach ($Package in $Packages) { $Wanted[(([string]$Package.name) -replace '[-_.]+', '-').ToLowerInvariant()] = $Package }
+    $Stale = @($Installed.Keys | Where-Object { $_ -ne 'pip' -and -not $Wanted.ContainsKey($_) } | Sort-Object)
+    $Missing = @($Wanted.Keys | Where-Object { $Installed[$_] -ne [string]$Wanted[$_].version } | Sort-Object | ForEach-Object { $Wanted[$_] })
+    if ($Stale.Count -eq 0 -and $Missing.Count -eq 0) {
+        Write-Host "All $($Packages.Count) pinned packages are already installed in $EnvironmentName."
+        return
+    }
+    if ($Stale.Count -gt 0) {
+        Write-Host "Removing packages that are no longer pinned from $EnvironmentName`: $($Stale -join ', ')"
+        $UninstallText = Invoke-Native $PythonExecutable (@('-m', 'pip', 'uninstall', '--disable-pip-version-check', '-y') + $Stale)
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove outdated packages from $EnvironmentName`: $UninstallText" }
+    }
+    if ($Missing.Count -gt 0) {
+        Write-Host "Installing $($Missing.Count) pinned package(s) into $EnvironmentName`: $(($Missing | ForEach-Object { "$($_.name) $($_.version)" }) -join ', ')"
+        $WheelPaths = @($Missing | ForEach-Object { Get-PinnedWheel -Package $_ })
+        $InstallText = Invoke-Native $PythonExecutable (@('-m', 'pip', 'install', '--disable-pip-version-check', '--no-compile', '--no-deps', '--no-index', '--force-reinstall') + $WheelPaths)
+        if ($LASTEXITCODE -ne 0) { throw "Pinned wheel installation failed for $EnvironmentName`: $InstallText" }
+    }
+}
+
+function Install-PipFromWheel {
+    # pip is unpacked from its pinned wheel; files of another pip version are removed first.
+    param([Parameter(Mandatory = $true)][string]$SitePackagesPath, [Parameter(Mandatory = $true)][string]$Archive)
+    if (Test-Path -LiteralPath (Join-Path $SitePackagesPath "pip-$PipVersion.dist-info\RECORD") -PathType Leaf) { return }
+    Get-ChildItem -LiteralPath $SitePackagesPath -Directory -Force | Where-Object { $_.Name -eq 'pip' -or $_.Name -like 'pip-*.dist-info' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+    Expand-ZipArchive -Path $Archive -DestinationPath $SitePackagesPath
+}
+
+function Copy-MsvcRuntimeToPrism {
+    # App-local DLLs must sit next to the inference executables before any of them is started.
+    foreach ($File in $ToolLock.msvc_runtime.files) {
+        $Destination = Join-Path $PrismRoot $File.file
+        if (-not (Test-Path -LiteralPath $Destination -PathType Leaf) -or
+            (Get-Sha256 -Path $Destination) -ne $File.sha256) {
+            Copy-Item -LiteralPath (Join-Path $MsvcRoot $File.file) -Destination $Destination -Force
+        }
     }
 }
 
@@ -213,14 +347,7 @@ function Install-PortableMsvcRuntime {
     } else {
         Write-Host 'The pinned portable Visual C++ runtime is already installed.'
     }
-    # App-local DLLs must exist before any inference executable is started.
-    foreach ($File in $ToolLock.msvc_runtime.files) {
-        $Destination = Join-Path $PrismRoot $File.file
-        if (-not (Test-Path -LiteralPath $Destination -PathType Leaf) -or
-            (Get-Sha256 -Path $Destination) -ne $File.sha256) {
-            Copy-Item -LiteralPath (Join-Path $MsvcRoot $File.file) -Destination $Destination -Force
-        }
-    }
+    Copy-MsvcRuntimeToPrism
 }
 
 function Add-RepositoryToUserPath {
@@ -251,6 +378,14 @@ try {
     if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
         throw 'This setup currently requires 64-bit Windows.'
     }
+    if (Update-Repository) {
+        # The setup script itself may have changed: run the updated copy and stop this one.
+        $Forward = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-SkipUpdate')
+        if ($SkipPathRegistration) { $Forward += '-SkipPathRegistration' }
+        if ($SkipModel) { $Forward += '-SkipModel' }
+        & (Join-Path $PSHOME 'powershell.exe') @Forward
+        exit $LASTEXITCODE
+    }
     # Do not resolve a same-named module from a parent PowerShell's module path.
     Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
     Write-Host 'UNATTENDED SETUP: upstream terms are acknowledged and accepted by the installing operator.'
@@ -278,11 +413,15 @@ try {
 
     $DriveRoot = [IO.Path]::GetPathRoot($RepoRoot)
     $FreeBytes = ([IO.DriveInfo]::new($DriveRoot)).AvailableFreeSpace
-    if ($FreeBytes -lt 9GB) {
-        throw ('At least 9 GiB of free space is recommended; {0:N2} GiB is available.' -f ($FreeBytes / 1GB))
+    $ModelRoot = Join-Path $RepoRoot $ToolLock.layout.model_dir
+    $DefaultModelLock = $ToolLock.models.tags.PSObject.Properties[$ToolLock.models.default].Value
+    $DefaultModelFile = Get-Item -LiteralPath (Join-Path $ModelRoot $DefaultModelLock.file) -ErrorAction SilentlyContinue
+    # The model is the large download; once it is present a rerun needs little space.
+    $RequiredBytes = if ($SkipModel -or ($DefaultModelFile -and $DefaultModelFile.Length -eq [int64]$DefaultModelLock.size)) { 1GB } else { 9GB }
+    if ($FreeBytes -lt $RequiredBytes) {
+        throw ('At least {0:N0} GiB of free space is required; {1:N2} GiB is available.' -f ($RequiredBytes / 1GB), ($FreeBytes / 1GB))
     }
 
-    $ModelRoot = Join-Path $RepoRoot $ToolLock.layout.model_dir
     New-Item -ItemType Directory -Path $ToolsRoot, $DownloadRoot, $PythonRoot, $PrismRoot, $ModelRoot, $MsvcRoot, $WixRoot -Force | Out-Null
     Install-PortableMsvcRuntime
 
@@ -290,7 +429,7 @@ try {
     if (Test-Path -LiteralPath $PythonExe -PathType Leaf) {
         $PythonVersionText = (& $PythonExe --version 2>&1 | Out-String).Trim()
     }
-    if ($PythonVersionText -ne "Python $PythonVersion") {
+    if ($PythonVersionText -ne "Python $PythonVersion" -or -not (Test-InstallMarker -Directory $PythonRoot -Expected $PythonArchiveSha256)) {
         $PythonArchive = Get-VerifiedDownload -Uri $PythonArchiveUrl -Destination (Join-Path $DownloadRoot $PythonArchiveName) -ExpectedSha256 $PythonArchiveSha256
         if (Test-Path -LiteralPath $PythonRoot -PathType Container) {
             $ResolvedPythonRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PythonRoot).Path)
@@ -301,6 +440,7 @@ try {
             Get-ChildItem -LiteralPath $PythonRoot -Force | Remove-Item -Recurse -Force
         }
         Expand-ZipArchive -Path $PythonArchive -DestinationPath $PythonRoot
+        Set-InstallMarker -Directory $PythonRoot -Expected $PythonArchiveSha256
     } else {
         Write-Host "Portable Python $PythonVersion is already installed."
     }
@@ -316,7 +456,7 @@ try {
     $PthLines = @(Get-Content -LiteralPath $PythonPth | Where-Object { $_ -ne 'Lib\site-packages' -and $_ -ne 'import site' })
     $PthLines += 'Lib\site-packages'
     $PthLines += 'import site'
-    [IO.File]::WriteAllLines($PythonPth, $PthLines, [Text.Encoding]::ASCII)
+    Set-FileText -Path $PythonPth -Text (($PthLines -join "`r`n") + "`r`n")
 
     $PythonVersionText = (& $PythonExe --version 2>&1 | Out-String).Trim()
     if ($PythonVersionText -ne "Python $PythonVersion") {
@@ -326,21 +466,22 @@ try {
     $SitePackages = Join-Path $PythonRoot 'Lib\site-packages'
     New-Item -ItemType Directory -Path $SitePackages -Force | Out-Null
     $BytecodePolicyFile = Join-Path $SitePackages 'disable-bytecode.pth'
-    [IO.File]::WriteAllText($BytecodePolicyFile, "import sys; sys.dont_write_bytecode = True`r`n", [Text.Encoding]::ASCII)
+    Set-FileText -Path $BytecodePolicyFile -Text "import sys; sys.dont_write_bytecode = True`r`n"
     $BytecodeDisabled = (& $PythonExe -c "import sys; print(sys.dont_write_bytecode)" 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $BytecodeDisabled -ne 'True') {
         throw 'The portable Python runtime did not disable bytecode writes.'
     }
-    $PipMetadata = Invoke-RestMethod -Uri "https://pypi.org/pypi/pip/$PipVersion/json" -TimeoutSec 60
-    $PipWheel = $PipMetadata.urls | Where-Object { $_.filename -eq $PipWheelName } | Select-Object -First 1
-    if (-not $PipWheel -or $PipWheel.digests.sha256 -ne $PipArchiveSha256) {
-        throw 'The pinned pip wheel metadata did not match its expected SHA-256.'
+    $PipArchive = Join-Path $DownloadRoot $PipArchiveName
+    if (-not (Test-Path -LiteralPath $PipArchive -PathType Leaf) -or (Get-Sha256 -Path $PipArchive) -ne $PipArchiveSha256.ToUpperInvariant()) {
+        # Ask PyPI only when the verified wheel is not already in the download folder.
+        $PipMetadata = Invoke-RestMethod -Uri "https://pypi.org/pypi/pip/$PipVersion/json" -TimeoutSec 60
+        $PipWheel = $PipMetadata.urls | Where-Object { $_.filename -eq $PipWheelName } | Select-Object -First 1
+        if (-not $PipWheel -or $PipWheel.digests.sha256 -ne $PipArchiveSha256) {
+            throw 'The pinned pip wheel metadata did not match its expected SHA-256.'
+        }
+        $PipArchive = Get-VerifiedDownload -Uri $PipWheel.url -Destination $PipArchive -ExpectedSha256 $PipArchiveSha256
     }
-    $PipArchive = Get-VerifiedDownload -Uri $PipWheel.url -Destination (Join-Path $DownloadRoot $PipArchiveName) -ExpectedSha256 $PipArchiveSha256
-    $PipMetadataDirectory = Join-Path $SitePackages "pip-$PipVersion.dist-info"
-    if (-not (Test-Path -LiteralPath $PipMetadataDirectory -PathType Container)) {
-        Expand-ZipArchive -Path $PipArchive -DestinationPath $SitePackages
-    }
+    Install-PipFromWheel -SitePackagesPath $SitePackages -Archive $PipArchive
 
     $PreviousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -351,7 +492,6 @@ try {
         throw "Could not bootstrap pip from the pinned embedded wheel: $PipVersionText"
     }
 
-    Write-Host 'Verifying and installing pinned virtual-environment bootstrap wheels ...'
     Install-PinnedWheels -PythonExecutable $PythonExe -Packages $ToolLock.bootstrap_packages -EnvironmentName 'the embedded Python bootstrap'
 
     $VenvEntry = Get-Item -LiteralPath $VenvRoot -Force -ErrorAction SilentlyContinue
@@ -394,14 +534,12 @@ try {
     }
     $VenvPth = Join-Path $VenvScripts $ToolLock.python.pth_file
     $VenvPthLines = @($ToolLock.python.stdlib_archive, '.', '..\Lib\site-packages', 'import site')
-    [IO.File]::WriteAllLines($VenvPth, $VenvPthLines, [Text.Encoding]::ASCII)
+    Set-FileText -Path $VenvPth -Text (($VenvPthLines -join "`r`n") + "`r`n")
     $VenvSitePackages = Join-Path $VenvRoot 'Lib\site-packages'
     New-Item -ItemType Directory -Path $VenvSitePackages -Force | Out-Null
-    if (-not (Test-Path -LiteralPath (Join-Path $VenvSitePackages "pip-$PipVersion.dist-info") -PathType Container)) {
-        Expand-ZipArchive -Path $PipArchive -DestinationPath $VenvSitePackages
-    }
+    Install-PipFromWheel -SitePackagesPath $VenvSitePackages -Archive $PipArchive
     $VenvBytecodePolicy = Join-Path $VenvSitePackages 'disable-bytecode.pth'
-    [IO.File]::WriteAllText($VenvBytecodePolicy, "import sys; sys.dont_write_bytecode = True`r`n", [Text.Encoding]::ASCII)
+    Set-FileText -Path $VenvBytecodePolicy -Text "import sys; sys.dont_write_bytecode = True`r`n"
 
     $VenvVersionText = (& $VenvPythonExe --version 2>&1 | Out-String).Trim()
     if ($VenvVersionText -ne "Python $PythonVersion") {
@@ -412,7 +550,6 @@ try {
         throw "The .venv failed bytecode or portable-path isolation checks: $($VenvIsolation -join '; ')"
     }
 
-    Write-Host 'Verifying and installing pinned application wheels into .venv ...'
     Install-PinnedWheels -PythonExecutable $VenvPythonExe -Packages $ToolLock.python_packages -EnvironmentName '.venv'
     $ErrorActionPreference = 'Continue'
     & $VenvPythonExe -c "import huggingface_hub; print('huggingface_hub', huggingface_hub.__version__)"
@@ -432,17 +569,21 @@ try {
         $PrismExitCode = 1
     }
     $ErrorActionPreference = $PreviousErrorActionPreference
-    if ($PrismExitCode -ne 0 -or $PrismVersion -notmatch [regex]::Escape($ToolLock.runtime.version_contains)) {
-        $PrismBinaryLock = $ToolLock.runtime.archives[0]
-        $CudaRuntimeLock = $ToolLock.runtime.archives[1]
+    $PrismBinaryLock = $ToolLock.runtime.archives[0]
+    $CudaRuntimeLock = $ToolLock.runtime.archives[1]
+    $PrismMarker = "$($PrismBinaryLock.sha256) $($CudaRuntimeLock.sha256)".ToUpperInvariant()
+    if ($PrismExitCode -ne 0 -or $PrismVersion -notmatch [regex]::Escape($ToolLock.runtime.version_contains) -or
+        -not (Test-InstallMarker -Directory $PrismRoot -Expected $PrismMarker)) {
         $PrismArchive = Get-VerifiedAsset -Name $PrismBinaryLock.filename -Uri "$PrismReleaseUrl/$($PrismBinaryLock.filename)" -ExpectedSha256 $PrismBinaryLock.sha256
         $CudaArchive = Get-VerifiedAsset -Name $CudaRuntimeLock.filename -Uri "$PrismReleaseUrl/$($CudaRuntimeLock.filename)" -ExpectedSha256 $CudaRuntimeLock.sha256
         # Start from an empty runtime folder so files from a previous CUDA/runtime version cannot linger.
+        Stop-RepositoryServers
         if ((Test-Path -LiteralPath $PrismRoot -PathType Container) -and ([IO.Path]::GetFullPath($PrismRoot) -eq [IO.Path]::GetFullPath((Join-Path $ToolsRoot $ToolLock.layout.runtime_dir)))) {
             Get-ChildItem -LiteralPath $PrismRoot -Force | Remove-Item -Recurse -Force
         }
         Expand-ZipArchive -Path $PrismArchive -DestinationPath $PrismRoot
         Expand-ZipArchive -Path $CudaArchive -DestinationPath $PrismRoot
+        Copy-MsvcRuntimeToPrism
         if (-not (Test-Path -LiteralPath $PrismServer -PathType Leaf)) {
             throw "The Prism archive did not contain llama-server.exe at the expected path: $PrismServer"
         }
@@ -453,6 +594,7 @@ try {
         if ($PrismExitCode -ne 0 -or $PrismVersion -notmatch [regex]::Escape($ToolLock.runtime.version_contains)) {
             throw "The Prism runtime failed its version check: $PrismVersion"
         }
+        Set-InstallMarker -Directory $PrismRoot -Expected $PrismMarker
     } else {
         Write-Host 'The pinned Prism CUDA runtime is already installed.'
     }
@@ -468,7 +610,7 @@ try {
     if ($RuntimeLicenseExitCode -ne 0 -or $RuntimeLicenseText -notmatch 'License for llama.cpp') {
         throw 'The pinned inference runtime could not report its bundled license notices.'
     }
-    [IO.File]::WriteAllText((Join-Path $PrismRoot 'THIRD-PARTY-LICENSES.txt'), $RuntimeLicenseText, [Text.UTF8Encoding]::new($false))
+    Set-FileText -Path (Join-Path $PrismRoot 'THIRD-PARTY-LICENSES.txt') -Text $RuntimeLicenseText -Encoding ([Text.UTF8Encoding]::new($false))
 
     $DriverVersion = ''
     try { $DriverVersion = (& nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1) } catch { }
@@ -490,10 +632,15 @@ try {
     if ($LASTEXITCODE -ne 0 -or $ConfiguredDefault -ne $DefaultModelTag -or -not $ToolLock.models.tags.PSObject.Properties[$DefaultModelTag]) {
         throw "The application default model '$ConfiguredDefault' does not match the lock file default '$DefaultModelTag' or is not a known tag."
     }
-    & $VenvPythonExe $BonSourceFile pull $DefaultModelTag
-    if ($LASTEXITCODE -ne 0) {
-        throw "The default $DefaultModelTag model download/verification failed with exit code $LASTEXITCODE."
+    if ($SkipModel) {
+        Write-Host "Model download skipped (-SkipModel); run later: bon pull $DefaultModelTag"
+    } else {
+        & $VenvPythonExe $BonSourceFile pull $DefaultModelTag
+        if ($LASTEXITCODE -ne 0) {
+            throw "The default $DefaultModelTag model download/verification failed with exit code $LASTEXITCODE. Rerun setup to resume."
+        }
     }
+    Remove-StaleDownloads
 
     foreach ($BytecodeRoot in @($PythonRoot, $VenvRoot)) {
         $BytecodeCaches = @(Get-ChildItem -LiteralPath $BytecodeRoot -Directory -Filter '__pycache__' -Recurse -Force -ErrorAction SilentlyContinue)
@@ -508,7 +655,7 @@ try {
 
     Write-Host ''
     Write-Host 'Setup completed.'
-    Write-Host "Default model: $DefaultModelTag (installed)."
+    Write-Host "Default model: $DefaultModelTag ($(if ($SkipModel) { 'not downloaded' } else { 'installed' }))."
     Write-Host 'Other models are not pulled automatically; list them with: bon --help, then: bon pull <tag>'
     Write-Host 'Start chatting with: bon'
     if (-not $SkipPathRegistration) {
