@@ -37,27 +37,28 @@ License identifiers below describe the primary declarations of the exact pinned 
 
 | Package | Pinned version | SPDX license expression | Upstream project |
 | --- | ---: | --- | --- |
-| anyio | 4.15.1 | MIT | [agronholm/anyio](https://github.com/agronholm/anyio) |
-| certifi | 2026.7.22 | MPL-2.0 | [certifi/python-certifi](https://github.com/certifi/python-certifi) |
-| click | 8.5.0 | BSD-3-Clause | [pallets/click](https://github.com/pallets/click) |
+| anyio | 4.16.0 | MIT | [agronholm/anyio](https://github.com/agronholm/anyio) |
+| certifi | 2026.11.20 | MPL-2.0 | [certifi/python-certifi](https://github.com/certifi/python-certifi) |
+| click | 8.5.1 | BSD-3-Clause | [pallets/click](https://github.com/pallets/click) |
 | colorama | 0.4.6 | BSD-3-Clause | [tartley/colorama](https://github.com/tartley/colorama) |
-| distlib | 0.4.3 | PSF-2.0 | [pypa/distlib](https://github.com/pypa/distlib) |
-| filelock | 4.0.12 | MIT | [tox-dev/py-filelock](https://github.com/tox-dev/py-filelock) |
+| distlib | 0.4.5 | PSF-2.0 | [pypa/distlib](https://github.com/pypa/distlib) |
+| filelock | 4.5.3 | MIT | [tox-dev/py-filelock](https://github.com/tox-dev/py-filelock) |
 | fsspec | 2026.9.0 | BSD-3-Clause | [fsspec/filesystem_spec](https://github.com/fsspec/filesystem_spec) |
 | h11 | 0.16.0 | MIT | [python-hyper/h11](https://github.com/python-hyper/h11) |
-| hf-xet | 1.6.0 | Apache-2.0 | [huggingface/xet-core](https://github.com/huggingface/xet-core) |
-| httpcore | 1.0.9 | BSD-3-Clause | [encode/httpcore](https://github.com/encode/httpcore) |
-| httpx | 0.28.1 | BSD-3-Clause | [encode/httpx](https://github.com/encode/httpx) |
-| huggingface_hub | 1.32.0 | Apache-2.0 | [huggingface/huggingface_hub](https://github.com/huggingface/huggingface_hub) |
-| idna | 3.20 | BSD-3-Clause | [kjd/idna](https://github.com/kjd/idna) |
-| packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | [pypa/packaging](https://github.com/pypa/packaging) |
-| pip | 26.2.1 | MIT | [pypa/pip](https://github.com/pypa/pip) |
-| platformdirs | 4.12.3 | MIT | [tox-dev/platformdirs](https://github.com/tox-dev/platformdirs) |
-| PyYAML | 6.0.3 | MIT | [yaml/pyyaml](https://github.com/yaml/pyyaml) |
-| python-discovery | 1.6.1 | MIT | [tox-dev/python-discovery](https://github.com/tox-dev/python-discovery) |
+| hf-xet | 1.8.2 | Apache-2.0 | [huggingface/xet-core](https://github.com/huggingface/xet-core) |
+| httpcore2 | 2.18.1 | BSD-3-Clause | [pydantic/httpx2](https://github.com/pydantic/httpx2) |
+| httpx2 | 2.18.1 | BSD-3-Clause | [pydantic/httpx2](https://github.com/pydantic/httpx2) |
+| huggingface_hub | 2.7.0 | Apache-2.0 | [huggingface/huggingface_hub](https://github.com/huggingface/huggingface_hub) |
+| idna | 3.22 | BSD-3-Clause | [kjd/idna](https://github.com/kjd/idna) |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | [pypa/packaging](https://github.com/pypa/packaging) |
+| pip | 26.3.1 | MIT | [pypa/pip](https://github.com/pypa/pip) |
+| platformdirs | 4.14.10 | MIT | [tox-dev/platformdirs](https://github.com/tox-dev/platformdirs) |
+| PyYAML | 6.0.4 | MIT | [yaml/pyyaml](https://github.com/yaml/pyyaml) |
+| python-discovery | 1.9.12 | MIT | [tox-dev/python-discovery](https://github.com/tox-dev/python-discovery) |
 | tqdm | 4.70.1 | MPL-2.0 AND MIT | [tqdm/tqdm](https://github.com/tqdm/tqdm) |
+| truststore | 0.10.5 | MIT | [sethmlarson/truststore](https://github.com/sethmlarson/truststore) |
 | typing-extensions | 4.16.0 | PSF-2.0 | [python/typing_extensions](https://github.com/python/typing_extensions) |
-| virtualenv | 21.14.5 | MIT | [pypa/virtualenv](https://github.com/pypa/virtualenv) |
+| virtualenv | 21.17.5 | MIT | [pypa/virtualenv](https://github.com/pypa/virtualenv) |
 
 The Windows x64 / CPython 3.15 bootstrap and application wheels are pinned by filename and SHA-256 in `tools/tool-lock.json`. Setup checks the requested wheel against the versioned PyPI metadata, verifies its downloaded bytes, and installs the local wheel with package-index access disabled. The two model files are pinned by Hugging Face revision, expected size, and LFS SHA-256; Bon verifies the digest on first use and reuses a local integrity marker while the file's size and modification time remain unchanged. Review transitive/native package notices and upstream releases before relying on this inventory as a full SBOM.
 
@@ -72,8 +73,8 @@ Bon's optional search feature sends a query to DuckDuckGo's public search endpoi
 | Action | Pinned release | License/source |
 | --- | --- | --- |
 | actions/checkout | v7.0.1, commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | [MIT](https://github.com/actions/checkout) |
-| actions/setup-python | v7.0.0, commit `5fda3b95a4ea91299a34e894583c3862153e4b97` | [MIT](https://github.com/actions/setup-python) |
-| github/codeql-action | v4.38.2, commit `88585263c0627ee42c0e1c5143a112c8d6f4aa18` | [MIT for action source](https://github.com/github/codeql-action) |
+| actions/setup-python | v7.1.0, commit `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | [MIT](https://github.com/actions/setup-python) |
+| github/codeql-action | v4.39.6, commit `819595899d1cfe1cc8699600736abce75d59edb3` | [MIT for action source](https://github.com/github/codeql-action) |
 | GitHub CodeQL CLI/engine | Downloaded by the analysis action; not installed by Bon setup | [Separate GitHub CodeQL terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md) |
 
 These actions run in GitHub CI. Their source licenses do not cover all tools they download. The CodeQL job defaults to public repositories only; private or other uses require reviewing the applicable entitlement/terms. None of these CI tools is included in Bon's end-user installer.
