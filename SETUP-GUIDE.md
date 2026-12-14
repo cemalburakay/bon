@@ -120,6 +120,6 @@ Once the downloads are cached, a rerun does not need the network. Options: `-Ski
 - If Python packages are missing, rerun `setup-repo-win.cmd`; Bon does not install or upgrade packages while serving prompts.
 - If you do not accept the component terms, do not run setup. There is no interactive terms prompt or acceptance switch.
 - If the model download is interrupted, rerun setup or repeat `bon pull <tag>`; the model is downloaded from the pinned Hugging Face revision.
-- If GPU memory is insufficient, close other GPU workloads, use `/slot 1`, or select a smaller context with `/context <tokens>`. These changes trade concurrency/context for memory.
+- If GPU memory is insufficient, close other GPU workloads, use `/slot 1`, or select a smaller context with `/context length <tokens>`. These changes trade concurrency/context for memory.
 
 For privacy and license boundaries, read [PRIVACY.md](PRIVACY.md) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

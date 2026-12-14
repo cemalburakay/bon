@@ -38,7 +38,11 @@ The short tags identify upstream quantized model files. They do not mean Bon tra
 
 ## Conversation history
 
-History is off by default, so each turn is a one-shot question. Turn in-session history on with `/hist on`; use `/clear` to clear it. `/hist off` disables history and clears the current session context. History exists in the running REPL process only and is not written as a conversation transcript by Bon.
+History is on by default: Bon remembers the conversation, so a follow-up question can refer to earlier ones. `/hist off` clears it and answers each question alone; `/hist on` turns it back on; `/clear` empties the conversation; `/hist` shows the state.
+
+`/hist turn 6` keeps only the newest six turns (a turn is one question with its answer, including a web search made for it); older turns are dropped, oldest first. `/hist turn off` removes the limit, and the setting is remembered between sessions. A summary made by `/compact` is not counted and is not dropped. Dropping the oldest turn changes the beginning of the prompt, so once the limit is reached the remaining turns are read again on each question instead of coming from the prompt cache.
+
+History exists in the running REPL process only and is not written as a conversation transcript by Bon.
 
 The current build loads its default system prompt from `.instructions/bon-general-assistant.md`. The math and English-tutor files in that directory are templates, not selectable assistant modes.
 
@@ -50,14 +54,14 @@ Search snippets are external, untrusted text. Verify important claims at their s
 
 ## Context, output, and concurrency
 
-- `/context` (or `/context status`) shows how much of the context the conversation uses, in tokens and percent, with the input limit, the output limit and the server context. `/context fast` returns to the responsive default; `/context max` requests the model's native maximum; `/context 12000` requests that total.
+- `/context` (or `/context status`) shows how much of the context the conversation uses, in tokens and percent, with the input limit, the output limit and the server context. `/context length <value>` sets the total context length: a token count such as `/context length 24000`, or `min` (the smallest that still holds the output limit), `avg` (the model's default, 40,960 for the default model, measured to fit an 8 GiB GPU) or `max` (the model's native 262,144; much slower on a GPU that cannot hold it). The input limit becomes the length minus the output limit.
 - `/context input 32768 output 8192` sets the input and the output limit separately; `/context input 16k` or `/context output 2048` sets one and keeps the other. The change applies to the next question. Limits that fit in the running server apply without a restart, so the prompt cache survives; a larger total restarts the model server, and the conversation is kept. Numbers may be written as `32768`, `32,768`, `32.768` or `32k`.
 - A question that does not fit in the input limit is not sent; Bon says how many tokens it needs. An answer that stops at the output limit is marked as such.
 - `/help` lists every command.
 
 ## Compacting a long conversation
 
-With history on (`/hist on`), the conversation grows until it fills the input limit. Compaction replaces it with a summary written by the model, so you can keep going:
+The conversation grows until it fills the input limit. Compaction replaces it with a summary written by the model, so you can keep going:
 
 - `/compact` summarizes the conversation to at most 10% of its size (never less than about 64 tokens, so a very short conversation shrinks less). `/compact 25%` uses another target, and text after the command tells the summary what to keep, for example `/compact 20% the dates and prices`.
 - Auto-compaction is on by default: when 1% or less of the input limit is left, Bon compacts before sending your question. `/compact auto 10%` changes that threshold, `/compact auto off` turns it off, and `/compact auto on` (or `/compact auto`) turns it back on with the last threshold. The setting is remembered between sessions.
@@ -69,6 +73,10 @@ A summary keeps goals, names, numbers and decisions, but it is shorter than the 
 - Eight GiB VRAM is nearly full while the default model runs on the tested RTX 4060 Laptop GPU. Larger contexts, `bon2.5:27b-7gb`, other GPU use, or different hardware can fail to fit.
 
 The server uses temperature zero, top-k one, and a fixed seed. These settings improve repeatability but cannot promise bit-identical output on all hardware and runtime combinations.
+
+## Measuring performance
+
+`/test` runs the checks that were used to tune Bon and prints each result as soon as it is measured: time to first token, input and output tokens per second for a short question and for 2.4k- and 6k-token prompts, the share of speculative drafts accepted, GPU memory, and the prompt-cache hit rate in four situations. It takes about half a minute. `/test full` also restarts the model server to time the start-up and the first answer, and adds a 26k-token prompt and the largest prompt the input limit allows; it takes about two and a half minutes. The test texts are sized with the real tokenizer, and the conversation is not changed.
 
 ## Prompt caching
 
@@ -85,7 +93,6 @@ Bon reads optional `BON_`-prefixed environment variables for advanced tuning. Co
 | Variable | Purpose |
 | --- | --- |
 | `BON_PORT` | Local server port (default 8080) |
-| `BON_CONTEXT_MODE` | `fast` (default) or `max` |
 | `BON_SERVER_CONTEXT_TOKENS` | Explicit context override, capped by model support |
 | `BON_PARALLEL_SLOTS` | Default slot count (default 1; the MTP default model supports one) |
 | `BON_MAX_OUTPUT_TOKENS` | Output limit, at most 8,192 |

@@ -21,6 +21,9 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 - New `/context` commands: `/context` and `/context status` report context use; `/context input <n> output <n>` sets the input and output limits separately at run time.
 - New `/compact` commands: `/compact` summarizes the conversation to at most 10% of its size; auto-compaction (on by default at 1% of the input limit left) with `/compact auto [on|off|<percent>]`; `/compact status`; `/help`.
 - Both setup scripts are idempotent and update the clone first: a rerun changes nothing when everything matches the lock file, repairs what does not, and removes what is no longer pinned.
+- `/context length <tokens|min|avg|max>` replaces `/context fast`, `/context max` and `/context <tokens>`, which are removed together with `BON_CONTEXT_MODE`; the lock file key is now `default_context`.
+- History is on by default; `/hist turn <n>` keeps only the newest turns and drops older ones.
+- New `/test` and `/test full` commands measure time to first token, input and output speed, prompt-cache hits and start-up from inside Bon.
 
 ### Application
 

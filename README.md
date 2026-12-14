@@ -59,6 +59,7 @@ The public repository contains source, scripts, and documentation, not downloade
 - Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a 40,960-token single-slot context (32,768 input + 8,192 output) sized for 8 GiB GPUs, a q4_0 KV cache on every platform, and history off. Measurements and the tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
 - Keeps working when the GPU runs out of memory: if the model server dies, Bon restarts it on a lower-memory profile (down to CPU only) and repeats the request; it gets slower instead of stopping.
 - Lets you set the input and output token limits while it runs (`/context input 32768 output 8192`) and compacts a long conversation into a summary, by command or automatically (`/compact`).
+- Measures its own speed on your machine with `/test`.
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional model installation and switching (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`).
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
@@ -78,7 +79,7 @@ These files are from the pinned [Prism ML model repository](https://huggingface.
 
 ## Technical profile
 
-The model-native context is 262,144 tokens, but that is not the default allocation and is not a promise that a given GPU can fit it. The default profile allocates 40,960 tokens in one slot; output is capped at 8,192 tokens, leaving up to 32,768 input tokens. That is the largest context measured to fit an 8 GiB RTX 4060 without spilling out of VRAM (see BENCHMARKS.md). `/context max` requests the model-native profile and may fail or be much slower depending on GPU memory. Hardware, drivers, server build, parallel load, and prompt length affect real performance.
+The model-native context is 262,144 tokens, but that is not the default allocation and is not a promise that a given GPU can fit it. The default profile allocates 40,960 tokens in one slot; output is capped at 8,192 tokens, leaving up to 32,768 input tokens. That is the largest context measured to fit an 8 GiB RTX 4060 without spilling out of VRAM (see BENCHMARKS.md). `/context length max` requests the model-native length and is much slower on a GPU that cannot hold it; `/context length avg` returns to the default. Hardware, drivers, server build, parallel load, and prompt length affect real performance.
 
 Sampling settings use temperature `0`, top-k `1`, and a fixed seed. This is deterministic configuration, not a guarantee of bit-identical output across different hardware, drivers, runtime builds, or concurrent workloads.
 
