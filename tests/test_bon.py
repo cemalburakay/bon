@@ -396,6 +396,20 @@ class PortabilityTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 app["recover_server"](None, None, "m.gguf", app["DEFAULT_MODEL_TAG"])
 
+    def test_prompt_caching_is_always_on_with_a_stable_prefix(self):
+        app = runpy.run_path(str(SOURCE))
+        messages = [{"role": "user", "content": "x"}]
+        with_tool = app["build_chat_payload"](messages, include_tools=True)
+        without_tool = app["build_chat_payload"](messages, include_tools=False)
+        for payload in (with_tool, without_tool):
+            self.assertIs(payload["cache_prompt"], True)
+            self.assertEqual(payload["tools"], [app["WEB_SEARCH_TOOL"]])
+        self.assertEqual(with_tool["tool_choice"], "auto")
+        self.assertEqual(without_tool["tool_choice"], "none")
+        cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
+        for flag in ("--no-cache-prompt", "--cache-ram", "-cram", "--no-cache-idle-slots"):
+            self.assertNotIn(flag, cmd)
+
     def test_full_offload_and_flash_attention_flags(self):
         app = runpy.run_path(str(SOURCE))
         cmd = [str(p) for p in app["server_command"]("m.gguf", app["DEFAULT_MODEL_TAG"])]
