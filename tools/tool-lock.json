@@ -326,7 +326,7 @@
         "kv": "q4_0",
         "ubatch": 256,
         "context": 262144,
-        "fast_context": 40960,
+        "default_context": 40960,
         "max_slots": 1,
         "spec": [
           "--spec-type",
@@ -353,14 +353,14 @@
         "kv": "q4_0",
         "ubatch": 256,
         "context": 262144,
-        "fast_context": 40960,
+        "default_context": 40960,
         "max_slots": 2
       },
       "bon2.5:27b-7gb": {
         "kv": "q4_0",
         "ubatch": 512,
         "context": 262144,
-        "fast_context": 16384,
+        "default_context": 16384,
         "max_slots": 1
       }
     }

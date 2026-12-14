@@ -33,23 +33,17 @@ MODEL_INTEGRITY_DIR=WORK/'.integrity'
 DETERMINISTIC_SEED=42
 SETUP_HINT='setup-repo-mac.sh' if sys.platform=='darwin' else 'setup-repo-win.cmd'
 def fail(m): raise SystemExit(f'\n[ERROR] {m}\n')
-# Performance mode: keep the model and KV cache on the GPU. A 262K context is
-# supported, but allocating it for every short REPL turn makes TTFT needlessly
-# high on an 8 GiB card. The measured 40,960-token profile is the responsive
-# default; /context max enables the full native context when it is needed.
+# Keep the model and KV cache on the GPU. The model supports a 262K context, but an 8 GiB card
+# cannot hold it. Each model's default context in tools/tool-lock.json is the measured size that
+# fits; /context length changes it while Bon runs.
 REQUESTED_INPUT_LIMIT_TOKENS=1_000_000
 MAX_OUTPUT_TOKENS=8_192
 MODEL_NATIVE_CONTEXT_TOKENS=262_144
-FAST_CONTEXT_TOKENS=40_960
+DEFAULT_CONTEXT_TOKENS=40_960
 CONTEXT_HEADROOM_TOKENS=0
-# Context size is capped at the model-native limit. BON_SERVER_CONTEXT_TOKENS
-# remains a safe global override for experiments.
-CONTEXT_MODE=os.environ.get('BON_CONTEXT_MODE','fast').strip().casefold()
-if CONTEXT_MODE not in ('fast','max','full','native'):
-    fail('BON_CONTEXT_MODE must be fast or max.')
-DEFAULT_SERVER_CONTEXT_TOKENS=(MODEL_NATIVE_CONTEXT_TOKENS if CONTEXT_MODE in ('max','full','native') else FAST_CONTEXT_TOKENS)
+# BON_SERVER_CONTEXT_TOKENS overrides the default context of every model, capped at the model-native limit.
 SERVER_CONTEXT_OVERRIDE=os.environ.get('BON_SERVER_CONTEXT_TOKENS')
-SERVER_CONTEXT_TOKENS=min(int(SERVER_CONTEXT_OVERRIDE) if SERVER_CONTEXT_OVERRIDE is not None else DEFAULT_SERVER_CONTEXT_TOKENS,MODEL_NATIVE_CONTEXT_TOKENS)
+SERVER_CONTEXT_TOKENS=min(int(SERVER_CONTEXT_OVERRIDE) if SERVER_CONTEXT_OVERRIDE is not None else DEFAULT_CONTEXT_TOKENS,MODEL_NATIVE_CONTEXT_TOKENS)
 # Runtime knobs can be overridden for A/B tests without editing the launcher.
 # The larger PQ2_0 model makes KV pressure especially important on 8 GiB VRAM.
 KV_CACHE_OVERRIDE=os.environ.get('BON_KV_CACHE_TYPE')
@@ -71,10 +65,8 @@ def context_for(tag, context_tokens=None):
         requested=int(context_tokens)
     elif SERVER_CONTEXT_OVERRIDE is not None:
         requested=int(SERVER_CONTEXT_OVERRIDE)
-    elif CONTEXT_MODE in ('max','full','native'):
-        requested=MODEL_RUNTIME[tag]['context']
     else:
-        requested=MODEL_RUNTIME[tag].get('fast_context',FAST_CONTEXT_TOKENS)
+        requested=MODEL_RUNTIME[tag].get('default_context',DEFAULT_CONTEXT_TOKENS)
     return min(requested,MODEL_NATIVE_CONTEXT_TOKENS)
 def default_slots_for(tag):
     return min(PARALLEL_SLOTS,MODEL_RUNTIME[tag].get('max_slots',PARALLEL_SLOTS))
@@ -533,13 +525,15 @@ def parse_context_limits(words):
         limits[key]=tokens
     return limits
 def load_repl_settings():
-    settings={'auto_compact':True,'auto_compact_percent':DEFAULT_AUTO_COMPACT_PERCENT}
+    settings={'auto_compact':True,'auto_compact_percent':DEFAULT_AUTO_COMPACT_PERCENT,'max_turns':0}
     try: stored=json.loads(REPL_SETTINGS_FILE.read_text(encoding='utf-8'))
     except (OSError,ValueError,TypeError): return settings
     if isinstance(stored,dict):
         if isinstance(stored.get('auto_compact'),bool): settings['auto_compact']=stored['auto_compact']
         percent=stored.get('auto_compact_percent')
         if isinstance(percent,(int,float)) and not isinstance(percent,bool) and 0<percent<100: settings['auto_compact_percent']=float(percent)
+        turns=stored.get('max_turns')
+        if isinstance(turns,int) and not isinstance(turns,bool) and turns>0: settings['max_turns']=turns
     return settings
 def save_repl_settings(settings):
     try:
@@ -586,6 +580,24 @@ def summarize_messages(system_message,history,budget_tokens,slot_context,focus='
     while middle<len(history)-1 and history[middle].get('role')=='tool': middle+=1
     parts=[summarize_messages(system_message,half,budget_tokens,slot_context,focus,ask,count,depth+1) for half in (history[:middle],history[middle:])]
     return summarize_messages(system_message,compacted_history('\n\n'.join(parts)),budget_tokens,slot_context,focus,ask,count,depth+1)
+def split_turns(history):
+    """Group messages into turns: each turn starts with a user message and holds everything up to the next one."""
+    turns=[]
+    for message in history:
+        if message.get('role')=='user' or not turns: turns.append([])
+        turns[-1].append(message)
+    return turns
+def is_summary_turn(turn):
+    return bool(turn) and turn[0].get('role')=='user' and str(turn[0].get('content','')).startswith(COMPACT_PREFIX)
+def limit_turns(history,max_turns):
+    """Drop the oldest turns beyond max_turns: (kept messages, number of turns dropped). A leading
+    compaction summary is not a turn of the conversation: it is kept and not counted."""
+    turns=split_turns(history)
+    summary=turns[:1] if turns and is_summary_turn(turns[0]) else []
+    rest=turns[len(summary):]
+    if not max_turns or len(rest)<=max_turns: return history,0
+    dropped=len(rest)-max_turns
+    return [message for turn in summary+rest[dropped:] for message in turn],dropped
 def context_usage(used_tokens,input_limit,threshold_percent):
     input_limit=max(1,input_limit)
     used_percent=100.0*used_tokens/input_limit
@@ -596,15 +608,61 @@ def context_usage(used_tokens,input_limit,threshold_percent):
 REPL_HELP=(
     '/context | /context status              context use, input and output limits',
     '/context input <n> output <n>           set the input and/or output token limit (also 32k, 32,768)',
-    '/context fast | max | <total tokens>    set the server context (input limit = total - output limit)',
+    '/context length <tokens|min|avg|max>    set the total context length (input limit = length - output limit)',
     '/compact [<percent>] [focus text]       summarize the conversation to at most 10% (or <percent>) of its size',
     '/compact auto [on | off | <percent>]    auto-compaction and the share of input context left that triggers it',
     '/compact status                         context use and distance to auto-compaction',
-    '/hist on | off | clear                  keep the conversation between questions (off = each question alone)',
+    '/test [full]                            measure TTFT, input and output tok/s, prompt-cache hits (full: also start-up and the largest prompt)',
+    '/hist [on | off | clear]                keep the conversation between questions (on by default; off = each question alone)',
+    '/hist turn <n> | /hist turn off         keep only the newest <n> question-answer turns; older ones are dropped',
     '/model <tag> | /pull <tag> | /slot 1|2  switch model, download a model, set parallel slots',
     '/search <query>                         answer from a web search',
     '/help | /exit',
 )
+# ---- /test: the performance checks used to tune Bon, runnable from the REPL ----
+TEST_PARAGRAPH=("Rönesans döneminde bilim, sanat ve mühendislik birbirinden ayrılmaz biçimde ilerledi; Leonardo da Vinci'nin defterleri anatomi, "
+    "hidrolik ve uçuş mekaniği üzerine notlarla doluydu. Aynı yüzyıllarda matbaanın yaygınlaşması bilginin dolaşımını hızlandırdı ve üniversiteler yeni yöntemler benimsedi. ")
+def test_document(paragraphs,seed=0):
+    # A numbered text; the seed changes its first words, so two seeds never share a cached prefix.
+    return ''.join(f'[{seed}.{index}] {TEST_PARAGRAPH}' for index in range(max(1,int(paragraphs))))
+def measure_chat(messages,max_tokens,cache=True):
+    """Stream one answer silently and return its timings: time to first token, speeds, cache use."""
+    payload=build_chat_payload(messages,stream=True,max_tokens=max_tokens,include_tools=False); payload['cache_prompt']=cache
+    request=urllib.request.Request(f'http://127.0.0.1:{PORT}/v1/chat/completions',json.dumps(payload,ensure_ascii=False).encode('utf-8'),{'Content-Type':'application/json'})
+    started=time.perf_counter(); first=None; timings={}
+    with urllib.request.urlopen(request,timeout=1800) as response:
+        for line in response:
+            if not line.startswith(b'data: '): continue
+            item=line[6:].strip()
+            if item==b'[DONE]': break
+            try: data=json.loads(item)
+            except json.JSONDecodeError: continue
+            if isinstance(data.get('timings'),dict): timings=data['timings']
+            delta=((data.get('choices') or [{}])[0].get('delta') or {})
+            if first is None and (delta.get('content') or delta.get('reasoning_content')): first=time.perf_counter()-started
+    cached=int(timings.get('cache_n') or 0); evaluated=int(timings.get('prompt_n') or 0); drafted=int(timings.get('draft_n') or 0)
+    return {'ttft':first if first is not None else time.perf_counter()-started,'total':time.perf_counter()-started,
+        'prompt_tokens':cached+evaluated,'cached':cached,'evaluated':evaluated,
+        'hit_percent':100.0*cached/max(1,cached+evaluated),
+        'input_speed':float(timings.get('prompt_per_second') or 0.0),
+        'output_tokens':int(timings.get('predicted_n') or 0),'output_speed':float(timings.get('predicted_per_second') or 0.0),
+        'draft_accept_percent':100.0*int(timings.get('draft_n_accepted') or 0)/drafted if drafted else None}
+def gpu_memory():
+    """(used MiB, total MiB) of the first NVIDIA GPU, or None when nvidia-smi is not available."""
+    try:
+        output=subprocess.run(['nvidia-smi','--query-gpu=memory.used,memory.total','--format=csv,noheader,nounits'],capture_output=True,text=True,timeout=10).stdout
+        used,total=(int(part) for part in output.splitlines()[0].split(','))
+        return used,total
+    except (OSError,subprocess.SubprocessError,ValueError,IndexError): return None
+def speed_line(label,result):
+    line=(f"[TEST] {label}: {result['prompt_tokens']:,} prompt tokens | TTFT {result['ttft']:.2f} s | input {result['input_speed']:,.0f} tok/s | "
+        f"output {result['output_speed']:.1f} tok/s ({result['output_tokens']} tokens)")
+    if result['cached']: line+=f" | {result['cached']:,} tokens from cache"
+    if result['draft_accept_percent'] is not None: line+=f" | drafts accepted {result['draft_accept_percent']:.0f}%"
+    return line
+def cache_line(label,result):
+    return (f"[TEST] {label}: {result['cached']:,} cached + {result['evaluated']:,} evaluated = {result['hit_percent']:.1f}% hit | "
+        f"TTFT {result['ttft']:.2f} s")
 def start_server_resilient(model,tag,context_tokens=None,slots=None):
     # Start the server, stepping down the fallback ladder until a profile starts.
     global SERVER_FALLBACK_LEVEL
@@ -743,7 +801,7 @@ def main():
                 except OSError:
                     if healthy(): raise
                     proc,lf,server_owned=recover_server(proc,lf,model,current_tag,active_context,active_slots)
-        settings=load_repl_settings(); compactions=0; history=[]; history_enabled=False
+        settings=load_repl_settings(); compactions=0; history=[]; history_enabled=True
         def ask(messages,max_tokens):
             nonlocal proc,lf,server_owned
             while True:
@@ -786,6 +844,15 @@ def main():
             usage=context_usage(used_tokens(),input_limit(),settings['auto_compact_percent'])
             print(f"[REPL] Compacted: {before:,} -> {after:,} conversation tokens ({100.0*after/before:.1f}%). Context used: {usage['used_percent']:.1f}%.")
             return True
+        def history_line():
+            turns=split_turns(history); count=len(turns)-(1 if turns and is_summary_turn(turns[0]) else 0)
+            limit_text=f"limit: newest {settings['max_turns']}" if settings['max_turns'] else 'no turn limit'
+            return f"ON; {count} turn{'s' if count!=1 else ''} kept; {limit_text}" if history_enabled else 'OFF (each question stands alone; /hist on keeps the conversation)'
+        def trim_turns():
+            kept,dropped=limit_turns(history,settings['max_turns'])
+            if dropped:
+                history[:]=kept
+                print(f"[REPL] History: dropped the {dropped} oldest turn{'s' if dropped!=1 else ''} (limit {settings['max_turns']}).")
         def ensure_room(extra=()):
             # Compact automatically when too little input context is left; refuse a request that cannot fit.
             limit=input_limit()
@@ -816,7 +883,7 @@ def main():
                 print(f"[REPL] Auto-compaction threshold: {settings['auto_compact_percent']:g}% of the input context left (ON)")
             else:
                 print(f"[REPL] Auto-compaction: OFF (saved threshold: {settings['auto_compact_percent']:g}% of the input context left)")
-            print(f"[REPL] History: {'ON' if history_enabled else 'OFF (each question stands alone; /hist on keeps the conversation)'}; compactions this session: {compactions}")
+            print(f"[REPL] History: {history_line()}; compactions this session: {compactions}")
         def apply_limits(new_input,new_output,new_context=None):
             # Takes effect at once. Limits that fit in the running server's context are applied without a
             # restart (the prompt cache survives); a larger total, or an explicit total, restarts the server.
@@ -846,12 +913,64 @@ def main():
                     print(f'[REPL] Already set: {limits_line()}.'); return
                 set_output_limit(new_output); input_override=new_input
             print(f'[REPL] Now active: {limits_line()}.')
-            tested=MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS)
+            tested=MODEL_RUNTIME[current_tag].get('default_context',DEFAULT_CONTEXT_TOKENS)
             if active_context>tested:
                 print(f'[REPL] Note: {active_context:,} is above the {tested:,} measured for an 8 GiB GPU; answers may get slower, and Bon falls back to a lower-memory profile by itself if the GPU runs out of memory.')
             if history: ensure_room()
+        def run_tests(full):
+            # Every check talks to the running server exactly as a question would, and prints its line as
+            # soon as it is measured. The conversation is not touched.
+            nonlocal proc,lf,server_owned
+            system=system_message(); limit=input_limit(); results=[]
+            def step(label,messages,max_tokens,cache=False,line=speed_line):
+                try: result=measure_chat(messages,max_tokens,cache)
+                except OSError as error:
+                    print(f'[TEST] {label}: FAILED ({error})',flush=True)
+                    if not healthy():
+                        proc,lf,server_owned=recover_server(proc,lf,model,current_tag,active_context,active_slots)
+                    return None
+                print(line(label,result),flush=True); results.append((label,result)); return result
+            def user(text): return [system,{'role':'user','content':text}]
+            # Size the test texts with the real tokenizer, so a "6k" prompt is 6k and the largest one fits.
+            per_paragraph=max(1.0,(count_prompt_tokens(user(test_document(40,9)))-fixed_tokens())/40.0)
+            def document(tokens,seed):
+                # Build the text, count it, and correct the length once so the prompt lands just under the target.
+                paragraphs=max(1,(tokens-fixed_tokens()-40)/per_paragraph)
+                actual=count_prompt_tokens(user(test_document(paragraphs,seed)))
+                return test_document(max(1,paragraphs*(tokens-40)/max(1,actual)),seed)
+            started=time.perf_counter()
+            memory=gpu_memory()
+            print(f"[TEST] Model {current_tag}; profile: {FALLBACK_STEPS[SERVER_FALLBACK_LEVEL][0]}; {limits_line()}"+(f"; GPU memory {memory[0]:,} of {memory[1]:,} MiB" if memory else ''),flush=True)
+            if full and server_owned:
+                print('[TEST] Start-up: restarting the model server ...',flush=True)
+                stop_server(proc,lf); proc=None; lf=None; begin=time.perf_counter()
+                proc,lf,server_owned=start_server_resilient(model,current_tag,active_context,active_slots)
+                print(f'[TEST] Start-up: ready in {time.perf_counter()-begin:.1f} s (model file already in the file cache)',flush=True)
+                step('First answer after start-up',user("Türkiye'nin başkenti neresidir?"),32,cache=True,line=lambda label,r: f"[TEST] {label}: TTFT {r['ttft']:.2f} s | {r['cached']:,} of {r['prompt_tokens']:,} prompt tokens already cached")
+            elif full:
+                print('[TEST] Start-up: skipped (this REPL is attached to a server it did not start)',flush=True)
+            step('Short question, nothing cached',user('Yapay zekanın günlük hayattaki kullanımları hakkında yaklaşık 200 kelimelik bir yazı yaz.'),256)
+            step('Short question, system prompt cached',user('Uzay araştırmalarının günlük hayata katkıları hakkında yaklaşık 200 kelimelik bir yazı yaz.'),256,cache=True)
+            sizes=[('2.4k-token prompt',2_400),('6k-token prompt',6_000)]+([('26k-token prompt',26_000)] if full else [])
+            for label,tokens in sizes:
+                if tokens>limit:
+                    print(f'[TEST] {label}: skipped (the input limit is {limit:,})',flush=True); continue
+                step(label,user(document(tokens,1)+'\nBu metni üç cümleyle özetle.'),256)
+            if full:
+                step(f'Largest prompt (input limit {limit:,})',user(document(limit-max(64,limit//200),2)+'\nBu metni tek cümleyle özetle.'),64)
+            # Prompt cache: the same document with another question, then the same request again after an unrelated one.
+            shared=document(min(6_000,limit-64),3)
+            step('Cache: document, first question',user(shared+'\nBu metin hangi dönemi anlatıyor?'),16,cache=True,line=cache_line)
+            step('Cache: same document, new question',user(shared+'\nMetinde hangi kişi geçiyor?'),16,cache=True,line=cache_line)
+            step('Cache: unrelated short question',user('Merhaba'),8,cache=True,line=cache_line)
+            step('Cache: same request again',user(shared+'\nMetinde hangi kişi geçiyor?'),16,cache=True,line=cache_line)
+            memory=gpu_memory(); speeds=[r for label,r in results if r['output_tokens']>=32 and not label.startswith(('Cache','First'))]
+            if speeds:
+                print(f"[TEST] Summary: TTFT {min(r['ttft'] for r in speeds):.2f}-{max(r['ttft'] for r in speeds):.2f} s | input up to {max(r['input_speed'] for r in speeds):,.0f} tok/s | "
+                    f"output {sum(r['output_speed'] for r in speeds)/len(speeds):.1f} tok/s on average"+(f" | GPU memory {memory[0]:,} of {memory[1]:,} MiB" if memory else '')+f" | {time.perf_counter()-started:.0f} s",flush=True)
+            if not full: print('[TEST] /test full also measures start-up, a 26k-token prompt and the largest prompt the input limit allows (about two more minutes).')
         shared_note='Started a new shared server.' if server_owned else 'Connected to the existing shared server.'
-        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Fast context is the default; full capacity: /context max. Pull optional models: /pull <tag>. Change slots: /slot 1|2. Default: /hist off (one-shot). All commands: /help. Exit: /exit\n")
+        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Context: /context, /context length <tokens|min|avg|max>. Pull optional models: /pull <tag>. Change slots: /slot 1|2. History is on (/hist off answers each question alone). All commands: /help. Exit: /exit\n")
         while True:
             try:
                 text=input('>>> ').strip()
@@ -932,12 +1051,16 @@ def main():
                     except Exception as restore_error:
                         fail(f'Slot change failed and the previous setting could not be restored: {restore_error}')
                 continue
+            if command in ('/test','/test full'):
+                try: run_tests(command.endswith('full'))
+                except (OSError,RuntimeError,KeyError,TypeError,ValueError) as error: print(f'[ERROR] The test run stopped: {error}')
+                continue
             if command=='/help':
                 for line in REPL_HELP: print('  '+line)
                 continue
             if command=='/context' or command.startswith('/context '):
                 words=command.split()[1:]
-                usage_text='[REPL] Usage: /context [status] | /context input <tokens> [output <tokens>] | /context output <tokens> | /context fast | /context max | /context <total tokens>'
+                usage_text='[REPL] Usage: /context [status] | /context input <tokens> [output <tokens>] | /context output <tokens> | /context length <tokens|min|avg|max>'
                 if not words or words==['status']:
                     print_status('context'); continue
                 maximum=min(MODEL_RUNTIME[current_tag]['context'],MODEL_NATIVE_CONTEXT_TOKENS)
@@ -947,13 +1070,16 @@ def main():
                     if new_input<MIN_INPUT_TOKENS or new_output<MIN_OUTPUT_TOKENS:
                         print(f'[REPL] The input limit must be at least {MIN_INPUT_TOKENS:,} and the output limit at least {MIN_OUTPUT_TOKENS}.'); continue
                     new_context=None; needed=(new_input+new_output)*active_slots
-                elif len(words)==1 and (words[0] in ('fast','default','max','full','native') or parse_token_count(words[0]) is not None):
-                    new_output=REQUEST_MAX_OUTPUT_TOKENS; new_input=None
-                    if words[0] in ('fast','default'): new_context=min(MODEL_RUNTIME[current_tag].get('fast_context',FAST_CONTEXT_TOKENS),maximum)
-                    elif words[0] in ('max','full','native'): new_context=maximum
-                    else: new_context=parse_token_count(words[0])
-                    if new_context//active_slots<new_output+MIN_INPUT_TOKENS:
-                        print(f'[REPL] The total context must be at least {(new_output+MIN_INPUT_TOKENS)*active_slots:,} with the current output limit of {new_output:,}; lower the output first with /context output <tokens>.'); continue
+                elif len(words)==2 and words[0]=='length' and (words[1] in ('min','avg','max') or parse_token_count(words[1]) is not None):
+                    # min: the smallest context that still holds the output limit; avg: the model's measured
+                    # default, which fits an 8 GiB GPU; max: everything the model supports.
+                    new_output=REQUEST_MAX_OUTPUT_TOKENS; new_input=None; minimum=(new_output+MIN_INPUT_TOKENS)*active_slots
+                    if words[1]=='min': new_context=minimum
+                    elif words[1]=='avg': new_context=max(minimum,min(MODEL_RUNTIME[current_tag].get('default_context',DEFAULT_CONTEXT_TOKENS),maximum))
+                    elif words[1]=='max': new_context=maximum
+                    else: new_context=parse_token_count(words[1])
+                    if new_context<minimum:
+                        print(f'[REPL] The context length must be at least {minimum:,} with the current output limit of {new_output:,} (/context length min); lower the output first with /context output <tokens>.'); continue
                     needed=new_context; new_input=new_context//active_slots-new_output
                     if new_context==active_context and input_override in (None,new_input):
                         print(f'[REPL] Already set: {limits_line()}.'); continue
@@ -985,12 +1111,20 @@ def main():
                 percent=parse_percent(first) if first else None
                 compact_history(percent if percent is not None else COMPACT_TARGET_PERCENT,' '.join(words[1:] if percent is not None else words))
                 continue
+            if command.startswith(('/hist ','/history ')) and command.split()[1] in ('turn','turns'):
+                choice=' '.join(command.split()[2:])
+                if choice in ('off','0','unlimited','none'): settings['max_turns']=0
+                elif choice.isdigit() and int(choice)>0: settings['max_turns']=int(choice)
+                elif choice:
+                    print('[REPL] Usage: /hist turn <number of turns to keep> | /hist turn off'); continue
+                if choice: save_repl_settings(settings); trim_turns()
+                print(f'[REPL] History: {history_line()}'); continue
             if command in ('/hist on','/history on'):
-                history_enabled=True; print('[REPL] History: ON'); continue
+                history_enabled=True; print(f'[REPL] History: {history_line()}'); continue
             if command in ('/hist off','/history off'):
-                history_enabled=False; history.clear(); print('[REPL] History: OFF (one-shot)'); continue
+                history_enabled=False; history.clear(); print(f'[REPL] History: {history_line()}'); continue
             if command in ('/hist','/history'):
-                print(f"[REPL] History: {'ON' if history_enabled else 'OFF (one-shot)'}"); continue
+                print(f'[REPL] History: {history_line()}'); continue
             if command in ('/clear','/hist clear','/history clear'):
                 history.clear(); print('[REPL] Conversation history cleared.'); continue
             if not ensure_room([{'role':'user','content':text}]): continue
@@ -1059,7 +1193,8 @@ def main():
                 if search_results:
                     print('Sources:')
                     for i,item in enumerate(search_results,1): print(f"[{i}] {item['title']} — {item['url']}")
-                if history_enabled: history.extend(turn_history)
+                if history_enabled:
+                    history.extend(turn_history); trim_turns()
             except (OSError,RuntimeError,KeyError,TypeError,json.JSONDecodeError) as e: print(f'\n[ERROR] Could not receive a response: {e}')
     finally:
         clients_remain=release_server_client(lease)
