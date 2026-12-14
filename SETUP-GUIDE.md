@@ -102,6 +102,17 @@ Static proof for Apple M-series: `python scripts/verify-macos-pins.py` downloads
 
 Limits: the macOS path has been smoke-tested on an 18 GB Apple Silicon Mac; Intel Macs use the pinned x64 build but are untested and slow; web search depends on DuckDuckGo and may be blocked by bot verification.
 
+## Running setup again
+
+Both setup scripts can be run as often as you like; a run that finds everything in place changes nothing (on Windows it takes about two seconds and touches no file). Each run:
+
+1. Updates the clone with a fast-forward `git pull` when it is a git clone with an upstream branch and no local changes. Local changes, a diverged branch or no network only skip this step with a note; nothing is overwritten. If new commits arrive, setup restarts itself from the updated script.
+2. Brings Python, the Python packages and the llama.cpp runtime to exactly what `tools/tool-lock.json` pins: missing or outdated parts are installed, packages that are no longer pinned are removed, and an extraction that was interrupted is repeated. A running Bon model server is stopped first if its files must be replaced.
+3. Verifies the default model and downloads it only if it is missing or damaged.
+4. Deletes downloaded archives that are no longer pinned.
+
+Once the downloads are cached, a rerun does not need the network. Options: `-SkipUpdate`, `-SkipModel`, `-SkipPathRegistration` (Windows) and `--skip-update`, `--skip-model` (macOS).
+
 ## Troubleshooting
 
 - If `bon` is not found after setup, open a new terminal or run `bon.cmd` from the repository directory.

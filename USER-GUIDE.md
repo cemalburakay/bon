@@ -50,7 +50,20 @@ Search snippets are external, untrusted text. Verify important claims at their s
 
 ## Context, output, and concurrency
 
-- `/context` displays the active context. `/context fast` returns to the responsive default; `/context max` requests the model's native maximum; `/context 12000` requests a specific total size.
+- `/context` (or `/context status`) shows how much of the context the conversation uses, in tokens and percent, with the input limit, the output limit and the server context. `/context fast` returns to the responsive default; `/context max` requests the model's native maximum; `/context 12000` requests that total.
+- `/context input 32768 output 8192` sets the input and the output limit separately; `/context input 16k` or `/context output 2048` sets one and keeps the other. The change applies to the next question. Limits that fit in the running server apply without a restart, so the prompt cache survives; a larger total restarts the model server, and the conversation is kept. Numbers may be written as `32768`, `32,768`, `32.768` or `32k`.
+- A question that does not fit in the input limit is not sent; Bon says how many tokens it needs. An answer that stops at the output limit is marked as such.
+- `/help` lists every command.
+
+## Compacting a long conversation
+
+With history on (`/hist on`), the conversation grows until it fills the input limit. Compaction replaces it with a summary written by the model, so you can keep going:
+
+- `/compact` summarizes the conversation to at most 10% of its size (never less than about 64 tokens, so a very short conversation shrinks less). `/compact 25%` uses another target, and text after the command tells the summary what to keep, for example `/compact 20% the dates and prices`.
+- Auto-compaction is on by default: when 1% or less of the input limit is left, Bon compacts before sending your question. `/compact auto 10%` changes that threshold, `/compact auto off` turns it off, and `/compact auto on` (or `/compact auto`) turns it back on with the last threshold. The setting is remembered between sessions.
+- `/compact status` shows the share of the context in use, its token count, how far the conversation is from auto-compaction, and the threshold.
+
+A summary keeps goals, names, numbers and decisions, but it is shorter than the conversation and details can be lost; the smaller the target, the more is lost. In a measured run a 5,539-token conversation of nine exchanges became 407 tokens (7.3%) and Bon still answered questions about its project code, budget, date, adviser and all eight topics.
 - The model-native limit is 262,144 tokens, but actual usable input depends on slot count and the output allowance. The default profile is 40,960 tokens in one slot: up to 32,768 input tokens and an 8,192-token output ceiling. The optional plain `bon2.5:27b-5gb` can run two slots (`/slot 2`), which splits the context.
 - `/slot 1` reduces concurrency to one slot; `/slot 2` requests two. More slots divide the total context and can increase VRAM pressure.
 - Eight GiB VRAM is nearly full while the default model runs on the tested RTX 4060 Laptop GPU. Larger contexts, `bon2.5:27b-7gb`, other GPU use, or different hardware can fail to fit.

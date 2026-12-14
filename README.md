@@ -58,6 +58,7 @@ The public repository contains source, scripts, and documentation, not downloade
 - Runs the model server on `127.0.0.1`; normal inference is local after model and runtime downloads.
 - Defaults to `bon2.5:27b-5gb-mtp` with speculative decoding, deterministic sampling, a 40,960-token single-slot context (32,768 input + 8,192 output) sized for 8 GiB GPUs, a q4_0 KV cache on every platform, and history off. Measurements and the tuning matrix are in [BENCHMARKS.md](BENCHMARKS.md).
 - Keeps working when the GPU runs out of memory: if the model server dies, Bon restarts it on a lower-memory profile (down to CPU only) and repeats the request; it gets slower instead of stopping.
+- Lets you set the input and output token limits while it runs (`/context input 32768 output 8192`) and compacts a long conversation into a summary, by command or automatically (`/compact`).
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional model installation and switching (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`).
 - Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
