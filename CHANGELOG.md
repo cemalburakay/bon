@@ -17,6 +17,7 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 
 - Start-up is about 4 s instead of 11 s and the first answer starts in about 0.23 s instead of 1 s: instant health check when nothing listens, 0.1 s start polling, and a warm-up that primes the prompt cache with the system prompt.
 - Bon no longer stops when the GPU runs out of memory: if the server dies it is restarted one step lower (no speculative decoding, KV cache in RAM, half offload, CPU only) and the request is repeated.
+- Prompt caching is always on and requests keep a stable prefix: the final answer of a web search turn now reuses the cached system prompt (507 cached tokens instead of 0).
 
 ### Application
 

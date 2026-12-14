@@ -57,6 +57,10 @@ Search snippets are external, untrusted text. Verify important claims at their s
 
 The server uses temperature zero, top-k one, and a fixed seed. These settings improve repeatability but cannot promise bit-identical output on all hardware and runtime combinations.
 
+## Prompt caching
+
+Bon always reuses what the model has already read. The system prompt is cached when the server starts, a follow-up question about the same long text skips that text, and earlier prompts are kept in system RAM so returning to one is immediate. The cache matches from the beginning of the prompt, so paste a long text first and write the question after it; changing anything before the text makes Bon read it again. There is nothing to configure.
+
 ## If the GPU runs out of memory
 
 Bon restarts the model server by itself and repeats your question when the server dies, each time on a profile that needs less GPU memory: without speculative decoding, then with the KV cache in system RAM, then with half of the model on the GPU, and finally on the CPU only. A `[REPL] ... Restarting with: ...` line tells you which profile is active. Answers get slower but the session continues. `/context`, `/slot` or `/model` (or restarting Bon) return to the full GPU profile.

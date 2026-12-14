@@ -91,6 +91,29 @@ Every row uses q4_0 KV, 40,960-token context, one slot. Prefill drifted from abo
 - A quantized or windowed draft cache, chained drafts, the kernels the vendor lists as "in testing", process priority, thread count (1, 6, 24) and draft sampling on the CPU do not beat the default. Three of the draft-cache variants crashed.
 - Speculative decoding is not bit-exact here: different draft settings gave different text for one of the two test prompts.
 
+## Prompt caching
+
+Prompt caching is always on: `llama-server` keeps the evaluated prompt of the slot on the GPU and up to 8 GiB of earlier prompts in system RAM, and reuses the longest matching prefix. Bon keeps that prefix stable (system prompt first, the tool definition in every request) and warms it up when the server starts. Measured through Bon's request builder with prepared prompts; "cached" and "evaluated" are the token counts the server reports:
+
+| Scenario | Cached | Evaluated | Hit rate | Prompt time |
+|---|---:|---:|---:|---:|
+| One-shot question (first after start) | 491 | 24 | 95.3% | 0.22 s |
+| Next one-shot question | 491 | 23 | 95.5% | 0.22 s |
+| Web search turn, final answer after the tool result, before the fix | 0 | 292 | 0% | 0.66 s |
+| Web search turn, final answer after the tool result, now | 507 | 80 | 86.4% | 0.27 s |
+| History on, turn 2 | 633 | 25 | 96.2% | 0.26 s |
+| History on, turn 3 | 777 | 22 | 97.2% | 0.25 s |
+| 7.7k-token document, first question | 491 | 7,673 | 6.0% | 10.39 s |
+| Same document, different question at the end | 7,904 | 258 | 96.8% | 0.50 s |
+| Same question again after an unrelated short turn | 8,158 | 4 | 99.95% | 0.10 s |
+| Document A again after a different 6.6k-token document B | 8,158 | 4 | 99.95% | 0.11 s |
+| Document B again | 7,108 | 4 | 99.94% | 0.11 s |
+| Same document with different text in front of it | 491 | 7,665 | 6.0% | 10.48 s |
+
+- The only change needed was in the web search turn: the final request used to drop the tool definition, which changed the prompt from its first tokens. It now keeps the definition and sets `tool_choice` to `none`.
+- The cache matches prefixes only. Text placed before a document shifts everything after it, and the document is evaluated again; `--cache-reuse 256` (reuse of shifted chunks) made no difference on this build and is not used.
+- Put a long document first and the question after it to get the hit.
+
 ## Raw matrix
 
 | Config | CUDA | Model | Slots | KV | Total ctx | ubatch | VRAM MiB | Decode tok/s | TTFT 2.4k prompt (s) | Prefill tok/s (2.4k / 6.1k) | Note |
