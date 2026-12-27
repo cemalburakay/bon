@@ -74,8 +74,26 @@ Bon does not intentionally collect telemetry. Hugging Face receives download req
 | `bon2.5:27b-5gb-mtp` (default) | `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf` | 6.23 GB | PTQ1_0 + MTP draft head; q4_0 KV, 40,960-token context, 1 slot |
 | `bon2.5:27b-5gb` (optional) | `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` | 5.99 GB | PTQ1_0, 1.76 bpw; q4_0 KV, same context, up to 2 slots |
 | `bon2.5:27b-7gb` (optional) | `Ternary-Bonsai-2.5-27B-PQ2_0.gguf` | 7.25 GB | PQ2_0; q4_0 KV, 16,384-token context; greater VRAM pressure, not benchmarked |
+| `bon3:35b` (experimental, Apple Silicon only) | `Ternary-Bonsai-3-35B-A3B-PTQ1_0-Q8_0.gguf` | 21.89 GB | community upload, not from Prism ML; needs its own runtime build; see below |
 
 These files are from the pinned [Prism ML model repository](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/tree/28a7093cc25bc151cc2b284c5570f12ce343fdcf). Its model card identifies Apache-2.0 and names [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) as the base model. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): Bon's MIT license does not relicense these model weights, NVIDIA libraries, or downloaded tools.
+
+## bon3:35b (experimental)
+
+`bon3:35b` is [Ternary-Bonsai-3-35B-A3B](https://huggingface.co/Tdamre/Ternary-Bonsai-3-35B-A3B-GGUF), a single-author community upload based on Qwen4-35B-A3B. It is not published by Prism ML or Qwen.
+
+```sh
+sh scripts/build-qwen4-macos.sh   # once: builds its own llama-server under tools/
+./bon run bon3:35b                # downloads 21.89 GB on first use
+```
+
+The build takes the pinned Prism llama.cpp b12368 source, applies the two patches in `patches/llama.cpp-b12368/` and uses a SHA-256 pinned official CMake. It needs the Xcode Command Line Tools. The other tags keep using the pinned release binary.
+
+**Memory.** Measured on an M3 Pro with 18 GB of unified memory at 8,192-token context: about 9.4 GiB of Metal memory for weights, caches and compute buffers, compared with about 5.7 GiB for `bon2.5:27b-5gb`. Another 10.7 GiB table (per-layer embeddings) is read from disk on demand. It does **not** fit an 8 GiB budget. Treat 18 GB as the minimum, restart or close heavy applications first, and keep about 22 GB of disk free for the model. On the same machine it generated about 30 tok/s (`bon2.5:27b-5gb`: 18 tok/s), measured once without Bon's REPL.
+
+Bon starts it with a 16,384-token context (8,192 input + 8,192 output); `/context length` changes that. Only one short question has been run at this size, and long prompts at 16,384 have not been tested.
+
+**Known problem: Turkish is noticeably worse than with Bonsai 2.5.** Long Turkish answers contain broken words and grammar, an instruction to answer in Turkish can be answered in English, and facts can be garbled. The cause is not known (model quantization, the patched build and Bon's repetition penalty have not been separated). Use `bon2.5` for Turkish. Numerical correctness of the patched build has not been checked against a reference implementation.
 
 ## Technical profile
 

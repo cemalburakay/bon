@@ -4,6 +4,10 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 
 ## Unreleased
 
+### Experimental
+
+- `bon3:35b` (community Ternary-Bonsai 3 35B-A3B) on Apple Silicon, with its own llama-server built by `scripts/build-qwen4-macos.sh`. Turkish answers are noticeably worse than with Bonsai 2.5.
+
 ### Platforms
 
 - One configuration on Windows (NVIDIA, CUDA 13.3) and macOS (Apple Silicon and Intel): the same default model, the same q4_0 KV cache, the same 40,960-token context and the same server settings. Only the speculative-draft length follows the vendor's Metal measurement on macOS.

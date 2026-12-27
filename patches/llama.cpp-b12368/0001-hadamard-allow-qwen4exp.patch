@@ -1,0 +1,17 @@
+Allow Hadamard-folded weights for qwen4exp.
+Base: PrismML-Eng/llama.cpp prism-b12368-cefef7c.
+Same allow-list line as ggml-org/llama.cpp PR #34647.
+License: MIT (llama.cpp).
+
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 756442f..18ffaac 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2171,6 +2171,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+             case LLM_ARCH_QWEN35:
+             case LLM_ARCH_QWEN35MOE:
+             case LLM_ARCH_QWEN3NEXT:
++            case LLM_ARCH_QWEN4EXP:
+             case LLM_ARCH_DSPARK:
+             case LLM_ARCH_GEMMA4:
+             case LLM_ARCH_DFLASH: // dflash.cpp reads fc, attn/ffn conv_proj and the attn/ffn weights only through build_lora_mm

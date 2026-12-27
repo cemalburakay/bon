@@ -37,6 +37,7 @@ path = [
   "bon",
   "setup-repo-mac.sh",
   "scripts/bon.py",
+  "scripts/build-qwen4-macos.sh",
   "scripts/verify-macos-pins.py",
   "scripts/setup-repo.ps1",
   "setup-repo-win.cmd",
@@ -47,4 +48,11 @@ path = [
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Cemal Burak Ay"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Changes to llama.cpp source, kept under its own copyright.
+path = ["patches/llama.cpp-b12368/*.patch"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"

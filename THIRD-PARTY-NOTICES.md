@@ -31,6 +31,12 @@ Setup downloads Microsoft's official signed redistributable and uses WiX/cabinet
 
 The installer is intentionally unattended and prints applicable terms rather than asking for acceptance. Running it is the installing operator's acknowledgement; the maintainer's choice does not create consent for other people or eliminate any vendor conditions. Read [SETUP-GUIDE.md](SETUP-GUIDE.md#unattended-installation-and-terms) before execution.
 
+## Experimental `bon3:35b`
+
+- Model: [Tdamre/Ternary-Bonsai-3-35B-A3B-GGUF](https://huggingface.co/Tdamre/Ternary-Bonsai-3-35B-A3B-GGUF) at revision `d56c0ea0f97dd52b23b2a2f8fdb3dfb9c43b0c55`. A community upload; the repository has no LICENSE file. The GGUF metadata states `apache-2.0`. The base model is Qwen/Qwen4-35B-A3B. Confirm the terms before relying on it.
+- Runtime: built locally from [PrismML-Eng/llama.cpp](https://github.com/PrismML-Eng/llama.cpp) (MIT) with the patches in `patches/llama.cpp-b12368/`, derived from ggml-org/llama.cpp (MIT). The build script copies the llama.cpp license next to the binary.
+- Build tool: [CMake](https://github.com/Kitware/CMake) (BSD-3-Clause), downloaded by the build script.
+
 ## Python packages
 
 License identifiers below describe the primary declarations of the exact pinned wheels, inspected together with their packaged license files. Keep the complete `.dist-info/licenses/` contents (including `tqdm`'s `LICENCE`) and any nested notices when redistributing a package. For example, virtualenv's `THIRD-PARTY-NOTICES.md` covers embedded seed wheels; a primary MIT declaration does not relicense those embedded components. `filelock` is used in both environments.

@@ -319,9 +319,30 @@
             "sha256": "b0b9b627d531fbd3d9d39946ffa61dd386d94878dac8f809daacb8c1d6227196"
           }
         ]
+      },
+      "bon3:35b": {
+        "repo": "Tdamre/Ternary-Bonsai-3-35B-A3B-GGUF",
+        "revision": "d56c0ea0f97dd52b23b2a2f8fdb3dfb9c43b0c55",
+        "file": "Ternary-Bonsai-3-35B-A3B-PTQ1_0-Q8_0.gguf",
+        "size": 21894475968,
+        "sha256": "79144eea995ceb048039fbe676e884886a6fb4151f4c904c7b4e04e645733322",
+        "label": "PTQ1_0 (community Bonsai 3 35B-A3B, ~20.4 GiB, about half stays on disk)",
+        "legal_files": []
       }
     },
     "runtime": {
+      "bon3:35b": {
+        "kv": "q8_0",
+        "ubatch": 256,
+        "context": 262144,
+        "default_context": 16384,
+        "max_slots": 1,
+        "server_dir": "prism-macos-qwen4",
+        "powered_by": "a community upload of Ternary-Bonsai 3 35B (not a PrismML or Qwen release)",
+        "apple_silicon_only": true,
+        "build_script": "scripts/build-qwen4-macos.sh",
+        "extra": ["-ot", "per_layer_token_embd\\.weight=CPU", "--lazy-mode", "on"]
+      },
       "bon2.5:27b-5gb-mtp": {
         "kv": "q4_0",
         "ubatch": 256,
@@ -367,6 +388,18 @@
   },
   "macos": {
     "min_free_gib": 9,
+    "qwen4_build": {
+      "repository": "https://github.com/PrismML-Eng/llama.cpp",
+      "tag": "prism-b12368-cefef7c",
+      "commit": "cefef7c9d1415814ef2d00ca721ee1b8a6984d55",
+      "patch_dir": "patches/llama.cpp-b12368",
+      "output_dir": "prism-macos-qwen4",
+      "cmake": {
+        "version": "4.5.2",
+        "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-macos-universal.tar.gz",
+        "sha256": "55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778"
+      }
+    },
     "python": {
       "version": "3.15.3",
       "license": "PSF-2.0",

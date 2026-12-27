@@ -1,6 +1,6 @@
 import sys
 sys.dont_write_bytecode=True
-import hashlib, html as html_lib, json, os, re, socket, subprocess, time, urllib.error, urllib.request, uuid
+import hashlib, html as html_lib, json, os, platform, re, socket, subprocess, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote_plus, urlsplit
@@ -60,6 +60,19 @@ REQUEST_MAX_OUTPUT_TOKENS=int(os.environ.get('BON_MAX_OUTPUT_TOKENS',str(MAX_OUT
 PARALLEL_SLOTS=int(os.environ.get('BON_PARALLEL_SLOTS','1'))
 if SERVER_CONTEXT_TOKENS<1 or REQUEST_MAX_OUTPUT_TOKENS<1 or REQUEST_MAX_OUTPUT_TOKENS>MAX_OUTPUT_TOKENS or BATCH_SIZE<1 or UBATCH_SIZE<1 or THREADS<1 or REPEAT_LAST_N<0 or REPEAT_PENALTY<1.0 or PRESENCE_PENALTY<0.0 or FREQUENCY_PENALTY<0.0 or PARALLEL_SLOTS<1:
     fail('BON_SERVER_CONTEXT_TOKENS, BON_MAX_OUTPUT_TOKENS, batch, thread, or slot setting is invalid.')
+# A model can name its own runtime build (bon3:35b); every other model keeps the pinned SERVER.
+def server_for(tag):
+    directory=MODEL_RUNTIME[tag].get('server_dir')
+    return ROOT/'tools'/directory/'llama-server' if directory else SERVER
+def runtime_problem(tag):
+    runtime=MODEL_RUNTIME[tag]
+    if runtime.get('apple_silicon_only') and not (sys.platform=='darwin' and platform.machine()=='arm64'):
+        return f'{tag} runs only on Apple Silicon macOS.'
+    if runtime.get('server_dir') and not server_for(tag).is_file():
+        return f"{tag} needs its own runtime. Build it once with: sh {runtime['build_script']}"
+    return None
+# Who made the model, for the start-up line; community uploads override it in the lock file.
+def powered_by(tag): return MODEL_RUNTIME[tag].get('powered_by','PrismML Ternary-Bonsai')
 def context_for(tag, context_tokens=None):
     if context_tokens is not None:
         requested=int(context_tokens)
@@ -241,10 +254,12 @@ def load_instructions():
     except OSError as e: fail(f'Could not read system instructions: {INSTRUCTIONS_FILE} ({e})')
     if not instructions: fail(f'System instructions are empty: {INSTRUCTIONS_FILE}')
     return f'{instructions}\n\n{TOOL_POLICY}'
-def prepare():
+def prepare(tag=DEFAULT_MODEL_TAG):
     WORK.mkdir(exist_ok=True)
-    if not SERVER.is_file():
-        fail(f'Portable inference runtime is missing: {SERVER}. Run {SETUP_HINT} first.')
+    problem=runtime_problem(tag)
+    if problem: fail(problem)
+    if not server_for(tag).is_file():
+        fail(f'Portable inference runtime is missing: {server_for(tag)}. Run {SETUP_HINT} first.')
 def sha256_file(path):
     digest=hashlib.sha256()
     with Path(path).open('rb') as source:
@@ -411,7 +426,7 @@ def release_server_client(lease):
     cleanup_stale_server_clients()
     return any(SERVER_CLIENT_DIR.glob('*.lease'))
 def write_server_state(proc,model,tag,context_tokens,slots):
-    SERVER_STATE_FILE.write_text(json.dumps({'pid':proc.pid,'exe':str(SERVER.resolve()),'model':str(model),'tag':tag,'context':context_tokens,'slots':slots,'port':PORT}),encoding='utf-8')
+    SERVER_STATE_FILE.write_text(json.dumps({'pid':proc.pid,'exe':str(server_for(tag).resolve()),'model':str(model),'tag':tag,'context':context_tokens,'slots':slots,'port':PORT}),encoding='utf-8')
 def stop_orphaned_server():
     try: state=json.loads(SERVER_STATE_FILE.read_text(encoding='utf-8')); pid=int(state['pid'])
     except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError): return
@@ -443,7 +458,7 @@ def server_command(model,tag,context_tokens=None,slots=None):
     ubatch_size=UBATCH_SIZE if UBATCH_OVERRIDE is not None else runtime['ubatch']
     gpu_layers=step.get('ngl',runtime.get('gpu_layers','99'))
     fit=runtime.get('fit','off')
-    return [SERVER,'-m',model,'--host','127.0.0.1','--port',str(PORT),
+    return [server_for(tag),'-m',model,'--host','127.0.0.1','--port',str(PORT),
         # Keep the validated models fully offloaded to the GPU.
         '-ngl',str(gpu_layers),'-fit',fit,
         *(['--fit-target',str(runtime['fit_target']),'--fit-ctx',str(runtime['fit_ctx'])] if fit=='on' else []),
@@ -459,6 +474,8 @@ def server_command(model,tag,context_tokens=None,slots=None):
         '-t',str(THREADS),'-tb',str(THREADS),'--threads-http','4',
         # Polling reduces scheduler wake-up latency without changing model output.
         '--poll','100','--poll-batch','1',
+        # Per-model extra flags, e.g. MoE expert offload (--n-cpu-moe) or CPU-pinned embedding tables.
+        *runtime.get('extra',[]),
         # Speculative decoding (MTP draft head) when the model profile defines it.
         *(runtime.get('spec_darwin' if sys.platform=='darwin' else 'spec',runtime.get('spec',[])) if step.get('spec',True) else [])]
 def acquire_server_start_lock(timeout=240):
@@ -692,10 +709,11 @@ def start_server(model,tag,context_tokens=None,slots=None):
         return None,None,False
     owns_lock=acquire_server_start_lock()
     if not owns_lock: return None,None,False
-    runtime_dirs=[SERVER.parent]
+    server=server_for(tag)
+    runtime_dirs=[server.parent]
     env=os.environ.copy(); env['PATH']=os.pathsep.join(str(p) for p in runtime_dirs if p.exists())+os.pathsep+env.get('PATH','')
     if os.name=='nt': env['CUDA_MODULE_LOADING']='LAZY'
-    elif sys.platform=='darwin': env['DYLD_LIBRARY_PATH']=str(SERVER.parent)+os.pathsep+env.get('DYLD_LIBRARY_PATH','')
+    elif sys.platform=='darwin': env['DYLD_LIBRARY_PATH']=str(server.parent)+os.pathsep+env.get('DYLD_LIBRARY_PATH','')
     log=WORK/'server.log'; lf=log.open('w',encoding='utf-8')
     proc=None
     try:
@@ -709,7 +727,7 @@ def start_server(model,tag,context_tokens=None,slots=None):
                 if os.environ.get('BON_PORT','').strip():
                     raise RuntimeError(f'BON_PORT {PORT} became unavailable before llama-server could start.')
                 lf.close(); PORT=find_available_port(max(DEFAULT_PORT+1,PORT+1)); lf=log.open('w',encoding='utf-8')
-            proc=subprocess.Popen(server_command(model,tag,context_tokens,slots),cwd=SERVER.parent,env=env,stdout=lf,stderr=subprocess.STDOUT,text=True,creationflags=creation_flags)
+            proc=subprocess.Popen(server_command(model,tag,context_tokens,slots),cwd=server.parent,env=env,stdout=lf,stderr=subprocess.STDOUT,text=True,creationflags=creation_flags)
             deadline=time.monotonic()+180
             while time.monotonic()<deadline:
                 if healthy():
@@ -785,7 +803,7 @@ def main():
     if action=='pull':
         pull_model(current_tag)
         return
-    instructions=load_instructions(); prepare(); configure_port(); proc=None; lf=None; model=None; active_context=None; active_slots=default_slots_for(current_tag); server_owned=False; lease=None
+    instructions=load_instructions(); prepare(current_tag); configure_port(); proc=None; lf=None; model=None; active_context=None; active_slots=default_slots_for(current_tag); server_owned=False; lease=None
     try:
         lease=register_server_client()
         active_context=context_for(current_tag)
@@ -970,7 +988,7 @@ def main():
                     f"output {sum(r['output_speed'] for r in speeds)/len(speeds):.1f} tok/s on average"+(f" | GPU memory {memory[0]:,} of {memory[1]:,} MiB" if memory else '')+f" | {time.perf_counter()-started:.0f} s",flush=True)
             if not full: print('[TEST] /test full also measures start-up, a 26k-token prompt and the largest prompt the input limit allows (about two more minutes).')
         shared_note='Started a new shared server.' if server_owned else 'Connected to the existing shared server.'
-        print(f"\nBon is ready, powered by PrismML Ternary-Bonsai. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Context: /context, /context length <tokens|min|avg|max>. Pull optional models: /pull <tag>. Change slots: /slot 1|2. History is on (/hist off answers each question alone). All commands: /help. Exit: /exit\n")
+        print(f"\nBon is ready, powered by {powered_by(current_tag)}. Model: {current_tag} — {MODEL_SPECS[current_tag]['label']}. Port: {PORT}. Total context: {active_context:,}; slot context: {slot_context_for(current_tag,active_context,active_slots):,}; max input/request: {max_input_for(current_tag,active_context,active_slots):,}; max output: {REQUEST_MAX_OUTPUT_TOKENS:,}. Slots: {active_slots}. {shared_note} Context: /context, /context length <tokens|min|avg|max>. Pull optional models: /pull <tag>. Change slots: /slot 1|2. History is on (/hist off answers each question alone). All commands: /help. Exit: /exit\n")
         while True:
             try:
                 text=input('>>> ').strip()
@@ -1004,6 +1022,9 @@ def main():
                     print('[REPL] This REPL is attached to a shared server; model changes must be made from the server-owning REPL.'); continue
                 if requested==current_tag:
                     print(f"[REPL] Already active: {current_tag} — {MODEL_SPECS[current_tag]['label']}"); continue
+                problem=runtime_problem(requested)
+                if problem:
+                    print(f'[REPL] {problem}'); continue
                 old_tag=current_tag
                 old_slots=active_slots
                 target_slots=min(active_slots,MODEL_RUNTIME[requested].get('max_slots',active_slots))

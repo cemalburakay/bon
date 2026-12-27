@@ -23,7 +23,7 @@ class BonTests(unittest.TestCase):
 
     def test_brand_default_and_model_tags(self):
         self.assertEqual(self.app["DEFAULT_MODEL_TAG"], "bon2.5:27b-5gb-mtp")
-        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2.5:27b-5gb-mtp", "bon2.5:27b-5gb", "bon2.5:27b-7gb"})
+        self.assertEqual(set(self.app["MODEL_SPECS"]), {"bon2.5:27b-5gb-mtp", "bon2.5:27b-5gb", "bon2.5:27b-7gb", "bon3:35b"})
         self.assertTrue((ROOT / ".instructions" / "bon-general-assistant.md").is_file())
         self.assertIn("Bon uygulamasında", self.app["load_instructions"]())
 
@@ -70,7 +70,7 @@ class BonTests(unittest.TestCase):
             text=True,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        self.assertIn("Usage: bon [run <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb> | pull <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb>]", result.stdout)
+        self.assertIn("Usage: bon [run <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb|bon3:35b> | pull <bon2.5:27b-5gb-mtp|bon2.5:27b-5gb|bon2.5:27b-7gb|bon3:35b>]", result.stdout)
 
     def test_run_command_selects_requested_model(self):
         parse = self.app["parse_cli_args"]
@@ -133,7 +133,8 @@ class BonTests(unittest.TestCase):
         tracked = subprocess.run(
             ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True
         ).stdout.decode().split("\0")
-        patterns = manifest["annotations"][0]["path"]
+        # Patches against llama.cpp carry its copyright, in their own annotation.
+        patterns = [pattern for annotation in manifest["annotations"] for pattern in annotation["path"]]
         for relative_path in filter(None, tracked):
             if relative_path == "REUSE.toml" or relative_path == "LICENSE" or relative_path.startswith("LICENSES/"):
                 continue
@@ -420,7 +421,7 @@ class PortabilityTests(unittest.TestCase):
             self.assertIn(self.lock["runtime"]["release"].split("-", 1)[1].split("-")[0], mac["runtime"]["archives"][arch]["filename"])
 
     def test_mac_scripts_are_posix_sh(self):
-        for name in ("setup-repo-mac.sh", "bon"):
+        for name in ("setup-repo-mac.sh", "bon", "scripts/build-qwen4-macos.sh"):
             data = (ROOT / name).read_bytes()
             self.assertTrue(data.startswith(b"#!/bin/sh\n"), name)
             self.assertNotIn(b"\r\n", data, name)
@@ -459,6 +460,36 @@ class PortabilityTests(unittest.TestCase):
         self.assertEqual(app["SERVER"].parts[-3:], ("tools", "prism-macos", "llama-server"))
         self.assertEqual(app["SETUP_HINT"], "setup-repo-mac.sh")
 
+    def test_only_bon3_uses_its_own_runtime(self):
+        with patch.object(sys, "platform", "darwin"):
+            app = runpy.run_path(str(SOURCE))
+        for tag in app["MODEL_SPECS"]:
+            expected = "prism-macos-qwen4" if tag == "bon3:35b" else "prism-macos"
+            self.assertEqual(app["server_for"](tag).parts[-2:], (expected, "llama-server"), tag)
+            self.assertEqual(app["server_command"]("m.gguf", tag)[0], app["server_for"](tag), tag)
+        build = self.lock["macos"]["qwen4_build"]
+        self.assertEqual(self.lock["models"]["runtime"]["bon3:35b"]["server_dir"], build["output_dir"])
+        self.assertEqual(build["commit"], self.lock["runtime"]["source_revision"])
+        self.assertTrue(list((ROOT / build["patch_dir"]).glob("*.patch")))
+        self.assertGreater(app["max_input_for"]("bon3:35b"), 1000)
+
+    def test_start_up_line_credits_the_right_publisher(self):
+        app = runpy.run_path(str(SOURCE))
+        for tag in app["MODEL_SPECS"]:
+            text = app["powered_by"](tag)
+            if tag == "bon3:35b":
+                self.assertIn("community upload", text)
+                self.assertIn("not a PrismML", text)
+            else:
+                self.assertEqual(text, "PrismML Ternary-Bonsai", tag)
+        self.assertIn("powered by {powered_by(current_tag)}.", SOURCE.read_text(encoding="utf-8"))
+
+    def test_bon3_is_refused_off_apple_silicon_before_any_download(self):
+        with patch.object(sys, "platform", "win32"):
+            app = runpy.run_path(str(SOURCE))
+            self.assertIn("Apple Silicon", app["runtime_problem"]("bon3:35b"))
+            self.assertIsNone(app["runtime_problem"]("bon2.5:27b-5gb"))
+
     def test_tuned_default_profile_for_8gb_gpus(self):
         models = self.lock["models"]
         self.assertEqual(models["default"], "bon2.5:27b-5gb-mtp")
@@ -467,7 +498,8 @@ class PortabilityTests(unittest.TestCase):
         self.assertEqual(profile["spec"][:2], ["--spec-type", "draft-mtp"])
         self.assertEqual(profile["spec_darwin"][profile["spec_darwin"].index("--spec-draft-n-max") + 1], "1")
         for tag, runtime in models["runtime"].items():
-            self.assertEqual(runtime["kv"], "q4_0", tag)  # one KV type everywhere
+            # One KV type everywhere, except bon3:35b, which was only tested with q8_0.
+            self.assertEqual(runtime["kv"], "q8_0" if tag == "bon3:35b" else "q4_0", tag)
             self.assertIn(tag, models["tags"])
             self.assertIn("legal_files", models["tags"][tag])
 
