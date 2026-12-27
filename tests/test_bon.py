@@ -216,12 +216,48 @@ class BonTests(unittest.TestCase):
             def read(self):
                 return challenge_page
 
-        with patch("urllib.request.urlopen", return_value=FakeResponse()):
+        with patch.dict(os.environ, {"SEARXNG_URL": ""}), patch("urllib.request.urlopen", return_value=FakeResponse()):
             with self.assertRaisesRegex(ValueError, "unavailable"):
                 self.app["duckduckgo_search"]("python 3.12")
             results, error = self.app["execute_web_search"]("python 3.12")
         self.assertEqual(results, [])
         self.assertIn("currently unavailable", error)
+
+    def test_searxng_url_comes_from_bon_env_and_environment_wins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / "bon.env"
+            env_file.write_text("# note\nSEARXNG_URL=http://localhost:8888/\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SEARXNG_URL", None)
+                self.assertEqual(self.app["searxng_url"](env_file), "http://localhost:8888")
+                self.assertEqual(self.app["searxng_url"](Path(folder) / "missing"), "")
+                os.environ["SEARXNG_URL"] = ""
+                self.assertEqual(self.app["searxng_url"](env_file), "")
+
+    def test_configured_searxng_is_used_without_duckduckgo_fallback(self):
+        body = b'{"results": [{"title": "T", "url": "https://example.org", "content": "C"}, {"title": "no url"}]}'
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return body
+
+        with patch.dict(os.environ, {"SEARXNG_URL": "http://localhost:8888"}):
+            with patch("urllib.request.urlopen", return_value=FakeResponse()) as opener:
+                results, error = self.app["execute_web_search"]("a b")
+            self.assertIsNone(error)
+            self.assertEqual(results, [{"title": "T", "url": "https://example.org", "snippet": "C"}])
+            self.assertEqual(opener.call_args.args[0].full_url, "http://localhost:8888/search?q=a+b&format=json")
+            with patch("urllib.request.urlopen", side_effect=OSError("down")) as opener:
+                results, error = self.app["execute_web_search"]("a b")
+            self.assertEqual(opener.call_count, 1)
+            self.assertEqual(results, [])
+            self.assertIn("down", error)
 
 
 class ContextAndCompactionTests(unittest.TestCase):

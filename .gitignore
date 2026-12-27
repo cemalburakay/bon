@@ -1,6 +1,7 @@
 /tools/*
 !/tools/tool-lock.json
 /.venv/
+/bon.env
 /.models/
 __pycache__/
 *.py[cod]

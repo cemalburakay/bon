@@ -48,7 +48,11 @@ The current build loads its default system prompt from `.instructions/bon-genera
 
 ## Search and privacy
 
-The model may call `web_search` when it decides current or external information is needed. Bon then sends the extracted query to DuckDuckGo and displays returned source links. To explicitly search, enter `/search your query` or `/web your query`.
+The model may call `web_search` when it decides current or external information is needed. Bon then sends the extracted query to DuckDuckGo (or your SearXNG) and displays returned source links. To explicitly search, enter `/search your query` or `/web your query`.
+
+### Using your own SearXNG (optional)
+
+Run a [SearXNG](https://docs.searxng.org/admin/installation-docker.html) instance with the `json` output format enabled, then copy `bon.env.example` to `bon.env` and set `SEARXNG_URL`. SearXNG forwards each query to the search engines it has enabled. If it is unreachable, Bon reports the error and does not fall back to DuckDuckGo.
 
 Search snippets are external, untrusted text. Verify important claims at their sources. Ordinary local inference sends prompts to the local server at `127.0.0.1`; when a search is invoked, the query leaves the computer. Initial model/runtime/package downloads also contact their upstream services. More detail: [PRIVACY.md](PRIVACY.md).
 

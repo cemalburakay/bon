@@ -9,6 +9,8 @@ Bon is a local CLI application, not a hosted inference service. It has no intent
 | Explicit `/search` or `/web` command | The text after the command | DuckDuckGo's public search endpoint |
 | Initial setup/model pulls | Requests and download metadata; model files are retrieved | Python.org, PyPI, GitHub Releases, Hugging Face, as applicable |
 
+If `SEARXNG_URL` is set, both kinds of search go to that SearXNG instance instead of DuckDuckGo, and it forwards the query to the search engines it has enabled.
+
 Search is automatic when the model chooses the available `web_search` tool. If you need to ensure no search query leaves the device, do not use `/search` or `/web`; note that automatic tool selection may still request a search. The model receives result text as untrusted external data, but external pages can still be wrong or misleading.
 
 Bon does not intentionally save a transcript. History is off by default; `/hist on` retains prior turns only in that running REPL process, and `/clear` erases that in-memory history. The local inference runtime writes operational logs and state under `.models/`; avoid assuming those files contain no sensitive details. `.models/` is ignored by Git.

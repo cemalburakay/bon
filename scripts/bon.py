@@ -114,6 +114,34 @@ def duckduckgo_search(query, limit=5):
     if not parser.results and re.search(r'bots use DuckDuckGo|anomaly',page,re.I):
         raise ValueError('DuckDuckGo requested bot verification; web search is currently unavailable')
     return parser.results[:limit]
+ENV_FILE=ROOT/'bon.env'
+def searxng_url(env_file=ENV_FILE):
+    # The process environment wins over bon.env; an empty value turns SearXNG off.
+    value=os.environ.get('SEARXNG_URL')
+    if value is None:
+        value=''
+        try: lines=env_file.read_text(encoding='utf-8-sig').splitlines()
+        except FileNotFoundError: lines=[]
+        for line in lines:
+            key,separator,text=line.partition('=')
+            if separator and key.strip()=='SEARXNG_URL': value=text.strip().strip('"\'')
+    return value.strip().rstrip('/')
+def searxng_search(base_url, query, limit=5):
+    if urlsplit(base_url).scheme not in ('http','https'):
+        raise ValueError('SEARXNG_URL must start with http:// or https://')
+    url=f'{base_url}/search?q={quote_plus(query)}&format=json'
+    req=urllib.request.Request(url,headers={'User-Agent':'bon-local-assistant/1.0','Accept':'application/json'})
+    try:
+        with urllib.request.urlopen(req,timeout=20) as response:
+            data=json.loads(response.read().decode('utf-8','replace'))
+    except urllib.error.HTTPError as error:
+        hint=' (enable the json format in SearXNG settings.yml)' if error.code==403 else ''
+        raise ValueError(f'SearXNG returned HTTP {error.code}{hint}') from error
+    items=data.get('results') if isinstance(data,dict) else None
+    if not isinstance(items,list): raise ValueError('SearXNG returned an unexpected response')
+    results=[{'title':str(item.get('title') or item['url']),'url':str(item['url']),'snippet':str(item.get('content') or '')}
+             for item in items if isinstance(item,dict) and item.get('url')]
+    return results[:limit]
 def explicit_search_query(text):
     match=re.match(r'^\s*/(?:search|web)\s+(.+)$',text,re.I)
     return match.group(1).strip() if match else None
@@ -222,7 +250,9 @@ def execute_web_search(query):
     if not query: return [],'The web_search query cannot be empty.'
     if len(query)>512: return [],'The web_search query is too long.'
     try:
-        return duckduckgo_search(query),None
+        # A configured SearXNG never falls back to DuckDuckGo: the query goes only where the user chose.
+        base_url=searxng_url()
+        return (searxng_search(base_url,query) if base_url else duckduckgo_search(query)),None
     except (OSError,urllib.error.URLError,ValueError) as error:
         return [],f'Web search failed: {error}'
 def parse_web_search_call(tool_call):

@@ -62,10 +62,10 @@ The public repository contains source, scripts, and documentation, not downloade
 - Measures its own speed on your machine with `/test`.
 - Uses a text-only chat interface. The underlying model repository also describes a vision tower, but Bon does not expose image input.
 - Offers optional model installation and switching (`bon2.5:27b-5gb`, `bon2.5:27b-7gb`).
-- Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
+- Gives the model one `web_search` function. A model-selected search or explicit `/search` or `/web` command sends the extracted query to DuckDuckGo, or to your own SearXNG when `SEARXNG_URL` is set; it does not make all prompts local by magic. Search results are untrusted external data and are shown with source links.
 - Keeps downloaded models in `.models/`; tools and Python packages live under ignored `tools/` and `.venv/`. Download and environment caches default to `tools/.downloads/`. None of those large runtime assets belong in Git.
 
-Bon does not intentionally collect telemetry. Hugging Face receives download requests during setup/model pulls. DuckDuckGo receives a search query only when a search is invoked. See [PRIVACY.md](PRIVACY.md) and the [DuckDuckGo terms](https://duckduckgo.com/terms).
+Bon does not intentionally collect telemetry. Hugging Face receives download requests during setup/model pulls. A search query leaves Bon only when a search is invoked. See [PRIVACY.md](PRIVACY.md) and the [DuckDuckGo terms](https://duckduckgo.com/terms).
 
 ## Model tags
 

@@ -27,6 +27,7 @@ Notable changes to Bon are recorded here. This project has not made a tagged pub
 
 ### Application
 
+- Optional SearXNG search backend, set with `SEARXNG_URL` in `bon.env` (ignored by Git). DuckDuckGo stays the default.
 - Local CLI chat with model-selected web search, per-model runtime profiles in `tools/tool-lock.json`, and optional on-demand model downloads.
 - Portable Windows runtime: embedded Python, isolated `.venv`, portable Visual C++ DLLs extracted with WiX, and a dependency-free zip extractor.
 - Pinned `.instructions/` prompt files, MIT licensing with REUSE metadata, third-party notices, and a GitHub CI workflow.
